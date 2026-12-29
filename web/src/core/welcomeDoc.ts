@@ -1,7 +1,7 @@
 export const WELCOME_MARKDOWN = `---
 title: 欢迎使用 MarkLeaf 轻阅
 author: MarkLeaf Project
-version: v0.2.0
+version: v0.3.0
 tags: Markdown, 阅读器, Windows
 ---
 
@@ -9,7 +9,8 @@ tags: Markdown, 阅读器, Windows
 
 **MarkLeaf** 是一款面向 Windows 的轻量 Markdown 阅读器——打开即读，界面克制；需要改几个字时，无缝切换至辅助编辑模式，完成后立刻回到舒适的阅读态。
 
-> 「好的阅读器应当像一张干净的纸：在你不注意它的时候，文字自己就浮现出来了。」
+> [!TIP] 读主写辅，丝滑双向回锚
+> 按 \`E\` 或**双击任意段落**，直接定位到该段源码行进入编辑；按 \`Esc\` 或 \`Ctrl+E\` 返回阅读态时，会自动回锚到当前光标所在段落。阅读模式下还可以直接勾选下方的任务清单！
 
 ---
 
@@ -31,6 +32,7 @@ tags: Markdown, 阅读器, Windows
 | \`Ctrl + K\` / \`Ctrl + P\` | 命令面板 | 快速切换最近文件、章节、主题与操作 |
 | \`Ctrl + Shift + P\` | 导出为 PDF | 所见即所得导出干净的纸感排版 PDF |
 | \`Ctrl + F\` | 页内搜索 | 支持上下跳转与计数 |
+| \`Ctrl + Shift + E\` | 开关文件夹侧栏 | 可折叠浏览本地 Markdown 目录树 |
 | \`Ctrl + \\\` | 开关目录抽屉 | 随滚动自动高亮当前章节 |
 | \`Ctrl + W\` | 关闭当前标签 | 有未保存改动时会提醒确认 |
 

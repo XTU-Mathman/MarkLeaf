@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { desktopBridge } from './core/bridge'
-import { compileMarkdown } from './core/markdown'
+import { toggleTaskAtLine } from './core/markdownUtils'
+import { useCompiledMarkdown } from './core/useCompiledMarkdown'
 import { THEME_META, FONT_OPTIONS, WIDTH_OPTIONS, useAppStore } from './stores/appStore'
 import { TitleBar } from './components/TitleBar'
 import { ReaderView } from './components/ReaderView'
 import { EditorView } from './components/EditorView'
 import { TocDrawer } from './components/TocDrawer'
+import { FolderDrawer } from './components/FolderDrawer'
 import { SearchBar } from './components/SearchBar'
 import { SettingsPopover } from './components/SettingsPopover'
 import { CommandPalette } from './components/CommandPalette'
 import { Lightbox, type LightboxContent } from './components/Lightbox'
-import type { RecentFile, ThemeId } from './types'
+import type { RecentFile, ThemeId, UpdateCheckResult } from './types'
 
 function isSupportedMarkdownFile(name: string): boolean {
   return /\.(md|markdown|mdown|mkd|txt)$/i.test(name)
@@ -20,9 +22,13 @@ export default function App() {
   const tabs = useAppStore((s) => s.tabs)
   const activeTabId = useAppStore((s) => s.activeTabId)
   const settings = useAppStore((s) => s.settings)
-  const tocOpen = useAppStore((s) => s.tocOpen)
+  const leftPanel = useAppStore((s) => s.leftPanel)
   const searchOpen = useAppStore((s) => s.searchOpen)
   const settingsOpen = useAppStore((s) => s.settingsOpen)
+  const folderRootPath = useAppStore((s) => s.folderRootPath)
+  const folderRootName = useAppStore((s) => s.folderRootName)
+  const folderTree = useAppStore((s) => s.folderTree)
+  const folderTruncated = useAppStore((s) => s.folderTruncated)
   const toast = useAppStore((s) => s.toast)
 
   const openDocument = useAppStore((s) => s.openDocument)
@@ -31,7 +37,9 @@ export default function App() {
   const markSaved = useAppStore((s) => s.markSaved)
   const applyExternalChange = useAppStore((s) => s.applyExternalChange)
   const setMode = useAppStore((s) => s.setMode)
-  const setTocOpen = useAppStore((s) => s.setTocOpen)
+  const setLeftPanel = useAppStore((s) => s.setLeftPanel)
+  const toggleLeftPanel = useAppStore((s) => s.toggleLeftPanel)
+  const setFolderScan = useAppStore((s) => s.setFolderScan)
   const setSearchOpen = useAppStore((s) => s.setSearchOpen)
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen)
   const updateSettings = useAppStore((s) => s.updateSettings)
@@ -44,6 +52,7 @@ export default function App() {
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const editorCursorLineRef = useRef<number>(1)
 
   const [progress, setProgress] = useState(0)
   const [isQuiet, setIsQuiet] = useState(false)
@@ -54,8 +63,9 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [lightbox, setLightbox] = useState<LightboxContent | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
 
-  // Support lightweight URL preview params in browser dev/screenshot mode
+  // Support lightweight URL preview params in browser screenshot mode
   useEffect(() => {
     if (desktopBridge) return
     const params = new URLSearchParams(window.location.search)
@@ -63,18 +73,27 @@ export default function App() {
     if (themeParam && themeParam in THEME_META) {
       updateSettings({ theme: themeParam })
     }
-    if (params.get('toc') === '1') setTocOpen(true)
+    if (params.get('toc') === '1') setLeftPanel('toc')
     if (params.get('palette') === '1') setPaletteOpen(true)
     if (params.get('mode') === 'edit') setMode(activeTab.id, 'edit', 18)
-    // Run once on initial mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Compile active markdown only when content changes
-  const compiled = useMemo(
-    () => compileMarkdown(activeTab.content),
-    [activeTab.content],
-  )
+  // Quiet background update check on desktop host (3s after launch, never pops dialogs)
+  useEffect(() => {
+    if (!desktopBridge) return
+    const timer = window.setTimeout(() => {
+      void desktopBridge?.checkForUpdate().then((res) => {
+        if (res?.hasUpdate) setUpdateInfo(res)
+      }).catch(() => {
+        // ignore quietly
+      })
+    }, 3000)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  // Compile active markdown (small docs sync; large docs off-main-thread via Web Worker)
+  const { compiled, isCompiling } = useCompiledMarkdown(activeTab.content)
 
   // Apply theme & typography CSS variables on root
   useEffect(() => {
@@ -118,7 +137,6 @@ export default function App() {
     }
   }, [activeTab.path])
 
-  // Open file dialog (desktop native or browser input fallback)
   const handleOpenFile = useCallback(async () => {
     if (desktopBridge) {
       const res = await desktopBridge.openFileDialog()
@@ -129,6 +147,62 @@ export default function App() {
     }
     fileInputRef.current?.click()
   }, [openDocument])
+
+  const handleOpenFolder = useCallback(async () => {
+    if (!desktopBridge) {
+      showToast('本地文件夹树浏览需在桌面版中使用', 'info')
+      return
+    }
+    const scan = await desktopBridge.openFolderDialog()
+    if (scan) {
+      setFolderScan(scan)
+      setLeftPanel('folder')
+    }
+  }, [setFolderScan, setLeftPanel, showToast])
+
+  const handleBrowseCurrentDir = useCallback(async () => {
+    if (!desktopBridge || !activeTab.path) return
+    const scan = await desktopBridge.listFolder(activeTab.path)
+    if (scan) {
+      setFolderScan(scan)
+      setLeftPanel('folder')
+    }
+  }, [activeTab.path, setFolderScan, setLeftPanel])
+
+  const handleRefreshFolder = useCallback(async () => {
+    if (!desktopBridge || !folderRootPath) return
+    const scan = await desktopBridge.listFolder(folderRootPath)
+    if (scan) {
+      setFolderScan(scan)
+      showToast('已刷新文件夹目录', 'info')
+    }
+  }, [folderRootPath, setFolderScan, showToast])
+
+  const handleToggleFolderPanel = useCallback(async () => {
+    if (leftPanel === 'folder') {
+      setLeftPanel('none')
+      return
+    }
+    setLeftPanel('folder')
+    // Auto-populate current document's parent folder on first open if none loaded yet
+    if (desktopBridge && !folderRootPath && activeTab.path) {
+      const scan = await desktopBridge.listFolder(activeTab.path)
+      if (scan) setFolderScan(scan)
+    }
+  }, [activeTab.path, folderRootPath, leftPanel, setFolderScan, setLeftPanel])
+
+  const handleOpenLocalPath = useCallback(
+    async (filePath: string) => {
+      if (!desktopBridge) return
+      const res = await desktopBridge.readFile(filePath)
+      if (res) {
+        openDocument({ path: res.path, name: res.name, content: res.content })
+      } else {
+        showToast('无法读取该文件', 'warn')
+      }
+    },
+    [openDocument, showToast],
+  )
 
   const handleOpenRecent = useCallback(
     async (file: RecentFile) => {
@@ -219,6 +293,26 @@ export default function App() {
     showToast('已导出保存为本地文件', 'success')
   }, [activeTabId, markSaved, showToast])
 
+  const handleToggleTask = useCallback(
+    async (line: number, checked: boolean) => {
+      const current = useAppStore.getState().tabs.find((t) => t.id === activeTabId)
+      if (!current) return
+      const next = toggleTaskAtLine(current.content, line, checked)
+      if (next === null || next === current.content) return
+
+      updateContent(current.id, next)
+
+      // Persist immediately when reading a clean saved desktop file
+      if (desktopBridge && current.path && current.content === current.savedContent) {
+        const ok = await desktopBridge.saveFile(current.path, next)
+        if (ok) {
+          markSaved(current.id, next)
+        }
+      }
+    },
+    [activeTabId, markSaved, updateContent],
+  )
+
   const handleCloseTab = useCallback(
     (id: string) => {
       const target = useAppStore.getState().tabs.find((t) => t.id === id)
@@ -252,7 +346,7 @@ export default function App() {
       }
       setMode(activeTab.id, 'edit', targetLine)
     } else {
-      setMode(activeTab.id, 'read')
+      setMode(activeTab.id, 'read', editorCursorLineRef.current)
     }
   }, [activeTab.id, activeTab.mode, setMode])
 
@@ -306,6 +400,11 @@ export default function App() {
         void handleExportPdf()
         return
       }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'e') {
+        e.preventDefault()
+        void handleToggleFolderPanel()
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (key === 'k' || key === 'p')) {
         e.preventDefault()
         setPaletteOpen((open) => !open)
@@ -328,10 +427,10 @@ export default function App() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
         e.preventDefault()
-        setTocOpen(!tocOpen)
+        toggleLeftPanel('toc')
         return
       }
-      if ((e.ctrlKey || e.metaKey) && key === 'e') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'e') {
         e.preventDefault()
         handleToggleMode()
         return
@@ -354,10 +453,10 @@ export default function App() {
     handleExportPdf,
     handleOpenFile,
     handleSave,
+    handleToggleFolderPanel,
     handleToggleMode,
     setSearchOpen,
-    setTocOpen,
-    tocOpen,
+    toggleLeftPanel,
   ])
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -381,6 +480,8 @@ export default function App() {
     e.target.value = ''
   }
 
+  const leftPanelOpen = activeTab.mode === 'read' && leftPanel !== 'none'
+
   return (
     <div
       className="relative h-full w-full overflow-hidden"
@@ -403,7 +504,6 @@ export default function App() {
         onChange={handleBrowserFileChange}
       />
 
-      {/* Reading progress hairline */}
       {activeTab.mode === 'read' && (
         <div
           data-no-print
@@ -419,7 +519,9 @@ export default function App() {
       <TitleBar
         isQuiet={isQuiet}
         hasToc={compiled.toc.length > 0}
+        updateInfo={updateInfo}
         onOpenFile={() => void handleOpenFile()}
+        onToggleFolderPanel={() => void handleToggleFolderPanel()}
         onCloseTab={handleCloseTab}
         onToggleMode={handleToggleMode}
         onOpenPalette={() => setPaletteOpen(true)}
@@ -427,11 +529,25 @@ export default function App() {
       />
 
       <TocDrawer
-        open={tocOpen && activeTab.mode === 'read'}
+        open={leftPanel === 'toc' && activeTab.mode === 'read'}
         items={compiled.toc}
         activeId={activeHeadingId}
-        onClose={() => setTocOpen(false)}
+        onClose={() => setLeftPanel('none')}
         onSelect={handleJumpHeading}
+      />
+
+      <FolderDrawer
+        open={leftPanel === 'folder' && activeTab.mode === 'read'}
+        rootName={folderRootName}
+        rootPath={folderRootPath}
+        tree={folderTree}
+        truncated={folderTruncated}
+        activeFilePath={activeTab.path}
+        onPickFolder={() => void handleOpenFolder()}
+        onBrowseCurrentDir={() => void handleBrowseCurrentDir()}
+        onRefresh={() => void handleRefreshFolder()}
+        onSelectFile={(p) => void handleOpenLocalPath(p)}
+        onClose={() => setLeftPanel('none')}
       />
 
       <SearchBar
@@ -465,6 +581,7 @@ export default function App() {
         isEditing={activeTab.mode === 'edit'}
         onClose={() => setPaletteOpen(false)}
         onOpenFile={() => void handleOpenFile()}
+        onOpenFolder={() => void handleOpenFolder()}
         onOpenRecent={(file) => void handleOpenRecent(file)}
         onToggleMode={handleToggleMode}
         onExportPdf={() => void handleExportPdf()}
@@ -477,7 +594,8 @@ export default function App() {
             tab={activeTab}
             hast={compiled.hast}
             toc={compiled.toc}
-            tocOpen={tocOpen}
+            leftPanelOpen={leftPanelOpen}
+            isCompiling={isCompiling}
             frontmatter={compiled.frontmatter}
             readingMinutes={compiled.readingMinutes}
             charCount={compiled.charCount}
@@ -491,6 +609,7 @@ export default function App() {
             onProgressChange={setProgress}
             onQuietChange={setIsQuiet}
             onDoubleClickEdit={(line) => setMode(activeTab.id, 'edit', line)}
+            onToggleTask={(line, checked) => void handleToggleTask(line, checked)}
             onOpenRelativeMd={(href) => void handleOpenRelativeMd(href)}
             onZoom={setLightbox}
             scrollContainerRef={scrollContainerRef}
@@ -499,13 +618,15 @@ export default function App() {
           <EditorView
             tab={activeTab}
             onChange={(content) => updateContent(activeTab.id, content)}
+            onCursorLineChange={(line) => {
+              editorCursorLineRef.current = line
+            }}
             onSave={() => void handleSave()}
-            onExitToRead={() => setMode(activeTab.id, 'read')}
+            onExitToRead={(cursorLine) => setMode(activeTab.id, 'read', cursorLine)}
           />
         )}
       </main>
 
-      {/* Drag & drop overlay */}
       {dragOver && (
         <div
           data-no-print
@@ -528,7 +649,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Subtle Toast */}
       {toast && (
         <div
           data-no-print

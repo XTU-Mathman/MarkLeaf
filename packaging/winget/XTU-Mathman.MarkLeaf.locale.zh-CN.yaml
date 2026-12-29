@@ -1,0 +1,19 @@
+PackageIdentifier: XTU-Mathman.MarkLeaf
+PackageVersion: 0.3.0
+PackageLocale: zh-CN
+Publisher: XTU-Mathman
+PublisherUrl: https://github.com/XTU-Mathman
+PackageName: MarkLeaf
+PackageUrl: https://github.com/XTU-Mathman/MarkLeaf
+License: MIT
+LicenseUrl: https://github.com/XTU-Mathman/MarkLeaf/blob/main/LICENSE
+ShortDescription: 轻量、舒适的 Windows Markdown 阅读器 — 默认阅读模式，编辑只是辅助
+Description: MarkLeaf（轻阅）是一款基于 .NET 8 WPF 与 WebView2 的轻量 Windows Markdown 阅读器，默认沉浸阅读排版，支持纸感主题、文件夹浏览、Callouts、公式/图表、命令面板、PDF 导出与双击段落无缝辅助编辑。
+Tags:
+  - markdown
+  - reader
+  - viewer
+  - editor
+  - notes
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

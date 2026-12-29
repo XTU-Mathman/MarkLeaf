@@ -1,6 +1,7 @@
 export type ThemeId = 'paper' | 'pure' | 'dusk' | 'oled'
 export type FontId = 'sans' | 'serif' | 'kai' | 'mono'
 export type WidthId = 'compact' | 'standard' | 'wide' | 'full'
+export type LeftPanelMode = 'none' | 'toc' | 'folder'
 
 export interface ReaderSettings {
   theme: ThemeId
@@ -30,6 +31,8 @@ export interface TabDoc {
   mode: 'read' | 'edit'
   /** Target source line when jumping from read -> edit */
   editTargetLine: number | null
+  /** Target source line when returning from edit -> read */
+  readTargetLine: number | null
   /** Last known scrollTop in read mode */
   scrollTop: number
   /** Last external update timestamp */
@@ -54,6 +57,27 @@ export interface RecentFile {
   lastOpened: number
 }
 
+export interface FolderNode {
+  name: string
+  path: string
+  isDir: boolean
+  children?: FolderNode[]
+}
+
+export interface FolderScanResult {
+  rootPath: string
+  rootName: string
+  tree: FolderNode[]
+  truncated: boolean
+}
+
+export interface UpdateCheckResult {
+  hasUpdate: boolean
+  currentVersion: string
+  latestVersion: string
+  url: string
+}
+
 export interface WindowsIntegrationStatus {
   fileAssociation: boolean
   contextMenu: boolean
@@ -63,10 +87,13 @@ export interface WindowsIntegrationStatus {
 export interface DesktopBridge {
   isDesktop: true
   openFileDialog: () => Promise<{ path: string; name: string; content: string } | null>
+  openFolderDialog: () => Promise<FolderScanResult | null>
+  listFolder: (path: string) => Promise<FolderScanResult | null>
   readFile: (path: string) => Promise<{ path: string; name: string; content: string } | null>
   saveFile: (path: string, content: string) => Promise<boolean>
   saveFileAs: (suggestedName: string, content: string) => Promise<{ path: string; name: string } | null>
   exportPdf: (suggestedName: string) => Promise<{ ok: boolean; path: string } | null>
+  checkForUpdate: () => Promise<UpdateCheckResult>
   getWindowsIntegrationStatus: () => Promise<WindowsIntegrationStatus>
   setWindowsIntegration: (opts: {
     fileAssociation?: boolean

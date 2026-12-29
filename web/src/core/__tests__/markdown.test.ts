@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest'
+import { visit } from 'unist-util-visit'
+import type { Element } from 'hast'
+import { compileMarkdown, extractFrontmatter } from '../markdown'
+import { compareSemver, toggleTaskAtLine } from '../markdownUtils'
+import { detectEol } from '../../stores/appStore'
+
+describe('compileMarkdown', () => {
+  it('extracts frontmatter, unique TOC slugs, data-line, math, mermaid, and task checkboxes', () => {
+    const md = [
+      '---',
+      'title: 测试文档',
+      'author: MarkLeaf',
+      '---',
+      '',
+      '# 重复标题',
+      '',
+      '行内公式 $a^2 + b^2 = c^2$',
+      '',
+      '## 重复标题',
+      '',
+      '- [ ] 待办事项',
+      '- [x] 已完成事项',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      'A --> B',
+      '```',
+      '',
+      '| A | B |',
+      '| - | - |',
+      '| 1 | 2 |',
+    ].join('\n')
+
+    const res = compileMarkdown(md)
+    expect(res.frontmatter).toEqual([
+      { key: 'title', value: '测试文档' },
+      { key: 'author', value: 'MarkLeaf' },
+    ])
+    expect(res.toc.map((t) => t.id)).toEqual(['重复标题', '重复标题-1'])
+
+    let hasMath = false
+    let hasMermaid = false
+    let hasTable = false
+    let taskLines: string[] = []
+    let blockLines = 0
+
+    visit(res.hast, 'element', (node: Element) => {
+      const cls = String(node.properties?.className ?? '')
+      if (cls.includes('katex')) hasMath = true
+      if (node.tagName === 'pre' && node.properties?.['data-mermaid'] === 'true') hasMermaid = true
+      if (node.tagName === 'table') hasTable = true
+      if (node.properties?.['data-line']) blockLines++
+      if (node.tagName === 'input' && node.properties?.['data-task-line']) {
+        expect(node.properties.disabled).toBeUndefined()
+        taskLines.push(String(node.properties['data-task-line']))
+      }
+    })
+
+    expect(hasMath).toBe(true)
+    expect(hasMermaid).toBe(true)
+    expect(hasTable).toBe(true)
+    expect(blockLines).toBeGreaterThan(3)
+    expect(taskLines).toEqual(['12', '13'])
+  })
+
+  it('transforms GitHub/Obsidian callouts without affecting normal blockquotes', () => {
+    const md = [
+      '> [!TIP] 自定义提示',
+      '> 这是一条提示正文。',
+      '',
+      '> [!WARNING]',
+      '> 这是警告内容。',
+      '',
+      '> 这是普通引用块。',
+    ].join('\n')
+
+    const res = compileMarkdown(md)
+    const callouts: Array<{ cls: string; title: string }> = []
+    let plainQuotes = 0
+
+    visit(res.hast, 'element', (node: Element) => {
+      if (node.tagName !== 'blockquote') return
+      const cls = Array.isArray(node.properties?.className)
+        ? node.properties.className.map(String).join(' ')
+        : ''
+      if (cls.includes('ml-callout')) {
+        const titleEl = node.children.find(
+          (c): c is Element => c.type === 'element' && String(c.properties?.className ?? '').includes('ml-callout-title'),
+        )
+        const titleText =
+          titleEl?.children[0]?.type === 'text' ? titleEl.children[0].value : ''
+        callouts.push({ cls, title: titleText })
+      } else {
+        plainQuotes++
+      }
+    })
+
+    expect(callouts).toHaveLength(2)
+    expect(callouts[0].cls).toContain('ml-callout-tip')
+    expect(callouts[0].title).toBe('自定义提示')
+    expect(callouts[1].cls).toContain('ml-callout-warning')
+    expect(callouts[1].title).toBe('注意')
+    expect(plainQuotes).toBe(1)
+  })
+
+  it('strips unsafe scripts and inline event handlers via rehype-sanitize', () => {
+    const md = 'Hello <script>alert(1)</script><img src="x" onerror="alert(2)" /> world'
+    const res = compileMarkdown(md)
+    let hasScript = false
+    let hasOnError = false
+
+    visit(res.hast, 'element', (node: Element) => {
+      if (node.tagName === 'script') hasScript = true
+      if (node.properties && 'onError' in node.properties) hasOnError = true
+      if (node.properties && 'onerror' in node.properties) hasOnError = true
+    })
+
+    expect(hasScript).toBe(false)
+    expect(hasOnError).toBe(false)
+  })
+
+  it('returns empty frontmatter when absent', () => {
+    expect(extractFrontmatter('# No frontmatter')).toEqual({ entries: [], lineCount: 0 })
+  })
+})
+
+describe('toggleTaskAtLine', () => {
+  it('toggles unordered, indented, and ordered task items while preserving CRLF', () => {
+    const src = '# List\r\n- [ ] first\r\n  * [X] second\r\n1. [ ] third\r\nplain line'
+    const step1 = toggleTaskAtLine(src, 2, true)
+    expect(step1).toBe('# List\r\n- [x] first\r\n  * [X] second\r\n1. [ ] third\r\nplain line')
+
+    const step2 = toggleTaskAtLine(step1!, 3, false)
+    expect(step2).toBe('# List\r\n- [x] first\r\n  * [ ] second\r\n1. [ ] third\r\nplain line')
+
+    const step3 = toggleTaskAtLine(step2!, 4, true)
+    expect(step3).toBe('# List\r\n- [x] first\r\n  * [ ] second\r\n1. [x] third\r\nplain line')
+  })
+
+  it('returns null for non-task lines or out-of-range lines', () => {
+    const src = '# Heading\n- normal bullet\n'
+    expect(toggleTaskAtLine(src, 1, true)).toBeNull()
+    expect(toggleTaskAtLine(src, 2, true)).toBeNull()
+    expect(toggleTaskAtLine(src, 0, true)).toBeNull()
+    expect(toggleTaskAtLine(src, 99, true)).toBeNull()
+  })
+})
+
+describe('compareSemver & detectEol', () => {
+  it('compares semantic versions accurately', () => {
+    expect(compareSemver('0.2.0', '0.3.0')).toBe(-1)
+    expect(compareSemver('v0.10.0', 'v0.2.0')).toBe(1)
+    expect(compareSemver('v0.3.0', '0.3.0')).toBe(0)
+    expect(compareSemver('1.0.0-beta.1', '1.0.0')).toBe(0)
+  })
+
+  it('detects CRLF vs LF line endings', () => {
+    expect(detectEol('a\r\nb\r\nc')).toBe('\r\n')
+    expect(detectEol('a\nb\nc')).toBe('\n')
+  })
+})

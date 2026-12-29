@@ -5,6 +5,7 @@ import {
   FileDown,
   FilePlus2,
   FolderOpen,
+  FolderTree,
   Hash,
   ListTree,
   PencilLine,
@@ -33,6 +34,7 @@ export function CommandPalette({
   isEditing,
   onClose,
   onOpenFile,
+  onOpenFolder,
   onOpenRecent,
   onToggleMode,
   onExportPdf,
@@ -43,6 +45,7 @@ export function CommandPalette({
   isEditing: boolean
   onClose: () => void
   onOpenFile: () => void
+  onOpenFolder: () => void
   onOpenRecent: (file: RecentFile) => void
   onToggleMode: () => void
   onExportPdf: () => void
@@ -51,12 +54,14 @@ export function CommandPalette({
   const recentFiles = useAppStore((s) => s.recentFiles)
   const clearRecent = useAppStore((s) => s.clearRecent)
   const newBlankDocument = useAppStore((s) => s.newBlankDocument)
-  const tocOpen = useAppStore((s) => s.tocOpen)
-  const setTocOpen = useAppStore((s) => s.setTocOpen)
+  const leftPanel = useAppStore((s) => s.leftPanel)
+  const toggleLeftPanel = useAppStore((s) => s.toggleLeftPanel)
   const setSearchOpen = useAppStore((s) => s.setSearchOpen)
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen)
   const settings = useAppStore((s) => s.settings)
   const updateSettings = useAppStore((s) => s.updateSettings)
+  const tocOpen = leftPanel === 'toc'
+  const folderOpen = leftPanel === 'folder'
 
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -140,6 +145,29 @@ export function CommandPalette({
         },
       },
       {
+        id: 'act:open-folder',
+        group: '常用操作',
+        label: '打开本地文件夹',
+        icon: <FolderTree size={14} />,
+        keywords: 'open folder directory workspace 文件夹 目录',
+        onRun: () => {
+          onClose()
+          onOpenFolder()
+        },
+      },
+      {
+        id: 'act:folder-panel',
+        group: '常用操作',
+        label: folderOpen ? '收起文件夹侧栏' : '展开文件夹侧栏',
+        shortcut: 'Ctrl+Shift+E',
+        icon: <FolderTree size={14} />,
+        keywords: 'folder sidebar tree 文件夹 侧栏',
+        onRun: () => {
+          toggleLeftPanel('folder')
+          onClose()
+        },
+      },
+      {
         id: 'act:toc',
         group: '常用操作',
         label: tocOpen ? '收起文档目录' : '展开文档目录',
@@ -147,7 +175,7 @@ export function CommandPalette({
         icon: <ListTree size={14} />,
         keywords: 'toc outline 目录 大纲',
         onRun: () => {
-          setTocOpen(!tocOpen)
+          toggleLeftPanel('toc')
           onClose()
         },
       },
@@ -232,21 +260,23 @@ export function CommandPalette({
     return items
   }, [
     clearRecent,
+    folderOpen,
     isEditing,
     newBlankDocument,
     onClose,
     onExportPdf,
     onJumpHeading,
     onOpenFile,
+    onOpenFolder,
     onOpenRecent,
     onToggleMode,
     recentFiles,
     setSearchOpen,
     setSettingsOpen,
-    setTocOpen,
     settings.theme,
     toc,
     tocOpen,
+    toggleLeftPanel,
     updateSettings,
   ])
 

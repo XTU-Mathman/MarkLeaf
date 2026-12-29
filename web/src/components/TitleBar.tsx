@@ -1,8 +1,10 @@
 import {
+  ArrowUpCircle,
   BookOpen,
   Command,
   FileDown,
   FolderOpen,
+  FolderTree,
   ListTree,
   Minus,
   PencilLine,
@@ -14,12 +16,15 @@ import {
 } from 'lucide-react'
 import { desktopBridge } from '../core/bridge'
 import { useAppStore } from '../stores/appStore'
+import type { UpdateCheckResult } from '../types'
 import { BrandMark } from './BrandMark'
 
 export function TitleBar({
   isQuiet,
   hasToc,
+  updateInfo,
   onOpenFile,
+  onToggleFolderPanel,
   onCloseTab,
   onToggleMode,
   onOpenPalette,
@@ -27,7 +32,9 @@ export function TitleBar({
 }: {
   isQuiet: boolean
   hasToc: boolean
+  updateInfo: UpdateCheckResult | null
   onOpenFile: () => void
+  onToggleFolderPanel: () => void
   onCloseTab: (id: string) => void
   onToggleMode: () => void
   onOpenPalette: () => void
@@ -37,8 +44,8 @@ export function TitleBar({
   const activeTabId = useAppStore((s) => s.activeTabId)
   const setActiveTab = useAppStore((s) => s.setActiveTab)
   const newBlankDocument = useAppStore((s) => s.newBlankDocument)
-  const tocOpen = useAppStore((s) => s.tocOpen)
-  const setTocOpen = useAppStore((s) => s.setTocOpen)
+  const leftPanel = useAppStore((s) => s.leftPanel)
+  const toggleLeftPanel = useAppStore((s) => s.toggleLeftPanel)
   const searchOpen = useAppStore((s) => s.searchOpen)
   const setSearchOpen = useAppStore((s) => s.setSearchOpen)
   const settingsOpen = useAppStore((s) => s.settingsOpen)
@@ -47,6 +54,8 @@ export function TitleBar({
 
   const activeTab = tabs.find((t) => t.id === activeTabId)
   const isEditing = activeTab?.mode === 'edit'
+  const tocOpen = leftPanel === 'toc'
+  const folderOpen = leftPanel === 'folder'
 
   return (
     <header
@@ -63,7 +72,7 @@ export function TitleBar({
         void desktopBridge.windowAction('maximize')
       }}
       className={`ml-titlebar fixed left-0 right-0 top-0 z-40 flex h-[44px] items-center border-b px-2.5 backdrop-blur-xl select-none ${
-        autoHideChrome && isQuiet && !isEditing && !tocOpen && !settingsOpen && !searchOpen
+        autoHideChrome && isQuiet && !isEditing && leftPanel === 'none' && !settingsOpen && !searchOpen
           ? 'is-quiet'
           : ''
       }`}
@@ -72,7 +81,7 @@ export function TitleBar({
         borderColor: isQuiet && !isEditing ? 'transparent' : 'var(--ml-border)',
       }}
     >
-      {/* Left: Brand & TOC toggle */}
+      {/* Left: Brand, Folder tree, TOC, Open file */}
       <div className="flex shrink-0 items-center gap-1">
         <div
           className="flex items-center gap-1.5 rounded-lg px-1.5 py-1"
@@ -84,7 +93,20 @@ export function TitleBar({
 
         <button
           type="button"
-          onClick={() => setTocOpen(!tocOpen)}
+          onClick={onToggleFolderPanel}
+          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--ml-bg-hover)]"
+          style={{
+            background: folderOpen ? 'var(--ml-accent-soft)' : 'transparent',
+            color: folderOpen ? 'var(--ml-accent)' : 'var(--ml-text-secondary)',
+          }}
+          title="本地文件夹侧栏 (Ctrl+Shift+E)"
+        >
+          <FolderTree size={15} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleLeftPanel('toc')}
           className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--ml-bg-hover)]"
           style={{
             background: tocOpen ? 'var(--ml-accent-soft)' : 'transparent',
@@ -172,8 +194,25 @@ export function TitleBar({
         </button>
       </div>
 
-      {/* Right: Mode switch, Palette, Export PDF, Search, Typography, Window controls */}
+      {/* Right: Quiet update pill, Mode switch, Palette, Export PDF, Search, Typography, Window controls */}
       <div className="flex shrink-0 items-center gap-1">
+        {updateInfo?.hasUpdate && (
+          <button
+            type="button"
+            onClick={() => void desktopBridge?.openExternal(updateInfo.url)}
+            className="mr-1 flex h-6 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-opacity hover:opacity-90"
+            style={{
+              background: 'var(--ml-accent-soft)',
+              borderColor: 'var(--ml-accent)',
+              color: 'var(--ml-accent)',
+            }}
+            title={`发现新版本 v${updateInfo.latestVersion}（当前 v${updateInfo.currentVersion}），点击前往下载`}
+          >
+            <ArrowUpCircle size={12} />
+            <span>v{updateInfo.latestVersion}</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleMode}
@@ -183,7 +222,7 @@ export function TitleBar({
             borderColor: isEditing ? 'var(--ml-accent)' : 'var(--ml-border)',
             color: isEditing ? '#ffffff' : 'var(--ml-text-secondary)',
           }}
-          title={isEditing ? '返回阅读模式 (Ctrl+E / Esc)' : '进入辅助编辑 (E / 双击段落)'}
+          title={isEditing ? '返回阅读模式并定位 (Ctrl+E / Esc)' : '进入辅助编辑 (E / 双击段落)'}
         >
           {isEditing ? <BookOpen size={13} /> : <PencilLine size={13} />}
           <span>{isEditing ? '返回阅读' : '编辑'}</span>

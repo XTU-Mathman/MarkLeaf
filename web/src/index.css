@@ -376,8 +376,108 @@ body,
   width: 15px;
   height: 15px;
   accent-color: var(--ml-accent);
-  cursor: default;
+  cursor: pointer;
   flex-shrink: 0;
+}
+
+/* GitHub / Obsidian Callout Alerts */
+.ml-prose blockquote.ml-callout {
+  --callout-color: var(--ml-accent);
+  --callout-bg: var(--ml-quote-bg);
+  border-left: 3.5px solid var(--callout-color);
+  background: var(--callout-bg);
+  color: var(--ml-text);
+  padding: 0.8em 1.15em;
+  border-radius: 0 10px 10px 0;
+}
+
+.ml-prose blockquote.ml-callout-note {
+  --callout-color: #3b82f6;
+  --callout-bg: rgba(59, 130, 246, 0.08);
+}
+
+.ml-prose blockquote.ml-callout-tip {
+  --callout-color: #2f855a;
+  --callout-bg: rgba(47, 133, 90, 0.09);
+}
+
+.ml-prose blockquote.ml-callout-important {
+  --callout-color: #7c3aed;
+  --callout-bg: rgba(124, 58, 237, 0.08);
+}
+
+.ml-prose blockquote.ml-callout-warning {
+  --callout-color: #c27803;
+  --callout-bg: rgba(194, 120, 3, 0.09);
+}
+
+.ml-prose blockquote.ml-callout-caution {
+  --callout-color: #dc2626;
+  --callout-bg: rgba(220, 38, 38, 0.08);
+}
+
+[data-theme="dusk"] .ml-prose blockquote.ml-callout-tip,
+[data-theme="oled"] .ml-prose blockquote.ml-callout-tip {
+  --callout-color: #68d391;
+  --callout-bg: rgba(104, 211, 145, 0.10);
+}
+
+[data-theme="dusk"] .ml-prose blockquote.ml-callout-note,
+[data-theme="oled"] .ml-prose blockquote.ml-callout-note {
+  --callout-color: #60a5fa;
+  --callout-bg: rgba(96, 165, 250, 0.10);
+}
+
+[data-theme="dusk"] .ml-prose blockquote.ml-callout-important,
+[data-theme="oled"] .ml-prose blockquote.ml-callout-important {
+  --callout-color: #a78bfa;
+  --callout-bg: rgba(167, 139, 250, 0.11);
+}
+
+[data-theme="dusk"] .ml-prose blockquote.ml-callout-warning,
+[data-theme="oled"] .ml-prose blockquote.ml-callout-warning {
+  --callout-color: #f6ad55;
+  --callout-bg: rgba(246, 173, 85, 0.11);
+}
+
+[data-theme="dusk"] .ml-prose blockquote.ml-callout-caution,
+[data-theme="oled"] .ml-prose blockquote.ml-callout-caution {
+  --callout-color: #fc8181;
+  --callout-bg: rgba(252, 129, 129, 0.11);
+}
+
+.ml-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 0.88em;
+  font-weight: 680;
+  color: var(--callout-color);
+  margin-bottom: 0.35em;
+  letter-spacing: 0.02em;
+}
+
+.ml-callout-title::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--callout-color);
+  flex-shrink: 0;
+}
+
+/* Soft anchor highlight when returning from edit -> read */
+@keyframes mlAnchorFlash {
+  0% {
+    background-color: var(--ml-accent-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.ml-anchor-flash {
+  animation: mlAnchorFlash 1.15s ease-out;
 }
 
 /* Inline code */

@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using MarkLeaf.Services;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
@@ -16,13 +17,15 @@ public partial class MainWindow : Window
 {
     private const string AppHostName = "markleaf.local";
 
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
     private readonly string[] _startupFiles;
-    private readonly string _stateDir;
-    private readonly string _windowStatePath;
-    private readonly Dictionary<string, FileSystemWatcher> _watchers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WindowStateStore _windowState = new();
+    private readonly FileWatcherService _watcherService;
     private readonly Dictionary<string, string> _mappedAssetDirs = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DateTime> _selfWriteTimestamps = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, CancellationTokenSource> _debounceTimers = new(StringComparer.OrdinalIgnoreCase);
     private bool _webReady;
 
     [DllImport("user32.dll")]
@@ -44,12 +47,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _startupFiles = startupFiles;
-        _stateDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "MarkLeaf");
-        _windowStatePath = Path.Combine(_stateDir, "window.json");
+        _watcherService = new FileWatcherService((path, content) =>
+            EmitEvent("fileChanged", new { path, content }));
 
-        RestoreWindowState();
+        _windowState.Restore(this);
 
         Loaded += OnWindowLoaded;
         Closing += OnWindowClosing;
@@ -66,7 +67,7 @@ public partial class MainWindow : Window
                 DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref round, sizeof(int));
             }
 
-            var userDataDir = Path.Combine(_stateDir, "WebView2");
+            var userDataDir = Path.Combine(_windowState.StateDir, "WebView2");
             Directory.CreateDirectory(userDataDir);
 
             var env = await CoreWebView2Environment.CreateAsync(null, userDataDir);
@@ -81,7 +82,6 @@ public partial class MainWindow : Window
             core.WebMessageReceived += OnWebMessageReceived;
             core.NavigationStarting += (_, args) =>
             {
-                // Keep external URLs out of the app frame; open in default browser
                 if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
                     (uri.Scheme == "http" || uri.Scheme == "https") &&
                     !string.Equals(uri.Host, AppHostName, StringComparison.OrdinalIgnoreCase) &&
@@ -141,7 +141,6 @@ public partial class MainWindow : Window
         var bundled = Path.Combine(baseDir, "web");
         if (File.Exists(Path.Combine(bundled, "index.html"))) return bundled;
 
-        // Dev fallback: running from desktop/bin/Debug/...
         var candidate = Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..", "..", "web", "dist"));
         if (File.Exists(Path.Combine(candidate, "index.html"))) return candidate;
 
@@ -150,7 +149,7 @@ public partial class MainWindow : Window
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        int id = 0;
+        var id = 0;
         try
         {
             using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
@@ -162,10 +161,13 @@ public partial class MainWindow : Window
             object? result = method switch
             {
                 "openFileDialog" => HandleOpenFileDialog(),
+                "openFolderDialog" => FolderScanner.PickAndScan(this),
+                "listFolder" => HandleListFolder(args),
                 "readFile" => HandleReadFile(args),
                 "saveFile" => HandleSaveFile(args),
                 "saveFileAs" => HandleSaveFileAs(args),
                 "exportPdf" => await HandleExportPdfAsync(args),
+                "checkForUpdate" => await UpdateChecker.CheckAsync(),
                 "getWindowsIntegrationStatus" => WindowsIntegration.GetStatus(),
                 "setWindowsIntegration" => HandleSetWindowsIntegration(args),
                 "openExternal" => HandleOpenExternal(args),
@@ -190,15 +192,15 @@ public partial class MainWindow : Window
     {
         if (WebView.CoreWebView2 is null) return;
         var payload = error is null
-            ? JsonSerializer.Serialize(new { id, result })
-            : JsonSerializer.Serialize(new { id, error });
+            ? JsonSerializer.Serialize(new { id, result }, JsonOptions)
+            : JsonSerializer.Serialize(new { id, error }, JsonOptions);
         Dispatcher.Invoke(() => WebView.CoreWebView2.PostWebMessageAsString(payload));
     }
 
     private void EmitEvent(string eventName, object payload)
     {
         if (!_webReady || WebView.CoreWebView2 is null) return;
-        var message = JsonSerializer.Serialize(new { @event = eventName, payload });
+        var message = JsonSerializer.Serialize(new { @event = eventName, payload }, JsonOptions);
         Dispatcher.Invoke(() => WebView.CoreWebView2.PostWebMessageAsString(message));
     }
 
@@ -211,12 +213,11 @@ public partial class MainWindow : Window
             {
                 var fullPath = Path.GetFullPath(rawPath);
                 if (!File.Exists(fullPath)) continue;
-                var content = File.ReadAllText(fullPath, Encoding.UTF8);
                 files.Add(new
                 {
                     path = fullPath,
                     name = Path.GetFileName(fullPath),
-                    content,
+                    content = File.ReadAllText(fullPath, Encoding.UTF8),
                 });
             }
             catch
@@ -241,13 +242,18 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return null;
 
         var fullPath = Path.GetFullPath(dialog.FileName);
-        var content = File.ReadAllText(fullPath, Encoding.UTF8);
         return new
         {
             path = fullPath,
             name = Path.GetFileName(fullPath),
-            content,
+            content = File.ReadAllText(fullPath, Encoding.UTF8),
         };
+    }
+
+    private static object? HandleListFolder(JsonElement args)
+    {
+        var path = args.GetProperty("path").GetString();
+        return string.IsNullOrWhiteSpace(path) ? null : FolderScanner.Scan(path);
     }
 
     private static object? HandleReadFile(JsonElement args)
@@ -271,7 +277,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(path)) return false;
 
         var fullPath = Path.GetFullPath(path);
-        _selfWriteTimestamps[fullPath] = DateTime.UtcNow;
+        _watcherService.RecordSelfWrite(fullPath);
         File.WriteAllText(fullPath, content, new UTF8Encoding(false));
         return true;
     }
@@ -289,7 +295,7 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return null;
 
         var fullPath = Path.GetFullPath(dialog.FileName);
-        _selfWriteTimestamps[fullPath] = DateTime.UtcNow;
+        _watcherService.RecordSelfWrite(fullPath);
         File.WriteAllText(fullPath, content, new UTF8Encoding(false));
         return new
         {
@@ -448,73 +454,15 @@ public partial class MainWindow : Window
     private object? HandleWatchFile(JsonElement args)
     {
         var path = args.GetProperty("path").GetString();
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var fullPath = Path.GetFullPath(path);
-        if (_watchers.ContainsKey(fullPath) || !File.Exists(fullPath)) return null;
-
-        var dir = Path.GetDirectoryName(fullPath)!;
-        var name = Path.GetFileName(fullPath);
-        var watcher = new FileSystemWatcher(dir, name)
-        {
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
-            EnableRaisingEvents = true,
-        };
-
-        FileSystemEventHandler onChanged = (_, _) => ScheduleReload(fullPath);
-        watcher.Changed += onChanged;
-        watcher.Created += onChanged;
-        _watchers[fullPath] = watcher;
+        if (!string.IsNullOrWhiteSpace(path)) _watcherService.Watch(path);
         return null;
     }
 
     private object? HandleUnwatchFile(JsonElement args)
     {
         var path = args.GetProperty("path").GetString();
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var fullPath = Path.GetFullPath(path);
-        if (_watchers.Remove(fullPath, out var watcher))
-        {
-            watcher.EnableRaisingEvents = false;
-            watcher.Dispose();
-        }
+        if (!string.IsNullOrWhiteSpace(path)) _watcherService.Unwatch(path);
         return null;
-    }
-
-    private void ScheduleReload(string fullPath)
-    {
-        if (_selfWriteTimestamps.TryGetValue(fullPath, out var lastWrite) &&
-            (DateTime.UtcNow - lastWrite).TotalMilliseconds < 700)
-        {
-            return;
-        }
-
-        if (_debounceTimers.TryGetValue(fullPath, out var prev))
-        {
-            prev.Cancel();
-            prev.Dispose();
-        }
-
-        var cts = new CancellationTokenSource();
-        _debounceTimers[fullPath] = cts;
-        var token = cts.Token;
-
-        Task.Run(async () =>
-        {
-            try
-            {
-                await Task.Delay(220, token);
-                if (!File.Exists(fullPath)) return;
-                // Open with shared read/write to avoid lock conflicts with editors
-                await using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-                var content = await reader.ReadToEndAsync(token);
-                EmitEvent("fileChanged", new { path = fullPath, content });
-            }
-            catch
-            {
-                // ignore cancelled/transient IO errors
-            }
-        }, token);
     }
 
     private static void OpenUrlInBrowser(string url)
@@ -529,63 +477,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RestoreWindowState()
-    {
-        try
-        {
-            if (!File.Exists(_windowStatePath)) return;
-            var json = File.ReadAllText(_windowStatePath);
-            var state = JsonSerializer.Deserialize<WindowStateData>(json);
-            if (state is null) return;
-            if (state.Width >= 520) Width = state.Width;
-            if (state.Height >= 380) Height = state.Height;
-            if (state.Left >= -20 && state.Top >= -20)
-            {
-                WindowStartupLocation = WindowStartupLocation.Manual;
-                Left = state.Left;
-                Top = state.Top;
-            }
-            if (state.Maximized) WindowState = WindowState.Maximized;
-        }
-        catch
-        {
-            // ignore corrupt window state
-        }
-    }
-
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        foreach (var watcher in _watchers.Values)
-        {
-            watcher.EnableRaisingEvents = false;
-            watcher.Dispose();
-        }
-        _watchers.Clear();
-
-        foreach (var cts in _debounceTimers.Values)
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
-        _debounceTimers.Clear();
-
-        try
-        {
-            Directory.CreateDirectory(_stateDir);
-            var bounds = WindowState == WindowState.Maximized ? RestoreBounds : new Rect(Left, Top, Width, Height);
-            var data = new WindowStateData(
-                bounds.Left,
-                bounds.Top,
-                bounds.Width,
-                bounds.Height,
-                WindowState == WindowState.Maximized);
-            File.WriteAllText(_windowStatePath, JsonSerializer.Serialize(data));
-        }
-        catch
-        {
-            // ignore
-        }
+        _watcherService.Dispose();
+        _windowState.Save(this);
     }
-
-    private sealed record WindowStateData(double Left, double Top, double Width, double Height, bool Maximized);
 }

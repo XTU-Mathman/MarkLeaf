@@ -1,4 +1,9 @@
-import type { DesktopBridge, WindowsIntegrationStatus } from '../types'
+import type {
+  DesktopBridge,
+  FolderScanResult,
+  UpdateCheckResult,
+  WindowsIntegrationStatus,
+} from '../types'
 
 interface RawWebViewBridge {
   invoke: (method: string, args?: Record<string, unknown>) => Promise<unknown>
@@ -93,6 +98,8 @@ function createWebView2Bridge(): DesktopBridge | null {
     isDesktop: true,
     openFileDialog: () =>
       invoke<{ path: string; name: string; content: string } | null>('openFileDialog'),
+    openFolderDialog: () => invoke<FolderScanResult | null>('openFolderDialog'),
+    listFolder: (path) => invoke<FolderScanResult | null>('listFolder', { path }),
     readFile: (path) =>
       invoke<{ path: string; name: string; content: string } | null>('readFile', { path }),
     saveFile: (path, content) => invoke<boolean>('saveFile', { path, content }),
@@ -100,6 +107,7 @@ function createWebView2Bridge(): DesktopBridge | null {
       invoke<{ path: string; name: string } | null>('saveFileAs', { suggestedName, content }),
     exportPdf: (suggestedName) =>
       invoke<{ ok: boolean; path: string } | null>('exportPdf', { suggestedName }),
+    checkForUpdate: () => invoke<UpdateCheckResult>('checkForUpdate'),
     getWindowsIntegrationStatus: () =>
       invoke<WindowsIntegrationStatus>('getWindowsIntegrationStatus'),
     setWindowsIntegration: (opts) =>

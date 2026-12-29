@@ -15,12 +15,13 @@
 ## 特性亮点
 
 - **打开即读**：默认纯阅读态，滚动时顶栏自动淡出；无需建库，拖入或双击 `.md` 即可打开，自动记忆阅读位置。
-- **无缝辅助编辑**：按 `E` 或**双击任意段落**，自动定位到对应源码行进入轻量 CodeMirror 6 编辑；按 `Esc` / `Ctrl+E` 返回阅读态，`Ctrl+S` 保存时保留原有换行符（CRLF / LF）。
-- **纸感阅读排版**：内置 4 套主题（纸感暖白 / 纯净亮白 / 暖灰夜读 / 深黑护眼），即时调节字体（黑体 / 宋体 / 文楷 / 等宽）、字号、行高与版心宽度；宽表格自动局部突破版心。
+- **无缝辅助编辑与双向回锚**：按 `E` 或**双击任意段落**，自动定位到对应源码行进入轻量 CodeMirror 6 编辑；按 `Esc` / `Ctrl+E` 返回阅读态时自动精准回锚到光标所在段落；`Ctrl+S` 保存时保留原有换行符（CRLF / LF）。
+- **可折叠本地文件夹侧栏**：按 `Ctrl+Shift+E` 展开树形目录浏览整套文档（支持文件名筛选与当前文档高亮），默认收起零干扰。
+- **纸感阅读排版**：内置 4 套主题（纸感暖白 / 纯净亮白 / 暖灰夜读 / 深黑护眼），即时调节字体（黑体 / 宋体 / 文楷 / 等宽）、字号、行高与版心宽度；宽表格自动局部突破版心；超过 4 万字的长文档自动由 Web Worker 后台异步解析。
 - **命令面板与最近文件**：按 `Ctrl+K` / `Ctrl+P` 一键直达最近打开文档、当前章节、常用命令与主题切换。
 - **一键导出干净 PDF**：按 `Ctrl+Shift+P` 调用 WebView2 原生导出，所见即所得，自动隐藏界面控件并保护代码块/图表/表格分页。
-- **完整文档生态**：GFM 表格 / 任务清单、安全过滤（`rehype-sanitize`）、代码高亮与一键复制、KaTeX 数学公式、Mermaid 流程图（懒加载 + 点击放大）、图片灯箱、Frontmatter 信息卡。
-- **Windows 原生宿主**：基于 `.NET 8 WPF + WebView2` 的极轻桌面外壳（专属书页轻叶图标、无边框融顶标题栏、Win11 圆角、单实例多标签、免管理员右键菜单与 `.md` 打开方式注册、本地图片安全映射、外部文件修改防抖热重载）。
+- **完整文档生态**：GFM 表格、可直接在阅读态勾选写回的任务清单、GitHub/Obsidian Callouts 提示块（`[!NOTE]` / `[!TIP]` / `[!IMPORTANT]` / `[!WARNING]` / `[!CAUTION]`）、安全过滤（`rehype-sanitize`）、代码高亮与一键复制、KaTeX 数学公式、Mermaid 流程图（懒加载 + 点击放大）、图片灯箱、Frontmatter 信息卡。
+- **Windows 原生宿主**：基于 `.NET 8 WPF + WebView2` 的极轻桌面外壳（专属书页轻叶图标、无边框融顶标题栏、Win11 圆角、单实例多标签、免管理员右键菜单与 `.md` 打开方式注册、本地图片安全映射、外部文件修改防抖热重载、静默新版轻提示）。
 
 ## 下载与运行
 
@@ -37,10 +38,11 @@
 
 ```text
 markleaf/
-├── web/                  # React 19 + TypeScript + Vite + Tailwind CSS 前端
-├── desktop/              # .NET 8 WPF + WebView2 Windows 原生桌面壳
+├── web/                  # React 19 + TypeScript + Vite + Tailwind CSS 前端（含 Web Worker 与 Vitest 单测）
+├── desktop/              # .NET 8 WPF + WebView2 Windows 原生桌面壳（模块化 Services）
+├── packaging/winget/     # Winget 发布清单模板
 ├── docs/screenshots/     # 界面预览截图
-└── .github/workflows/    # GitHub Actions 自动构建与发布工作流
+└── .github/workflows/    # GitHub Actions 自动测试、构建与发布工作流
 ```
 
 ## 开发与构建
@@ -67,6 +69,7 @@ dotnet build -c Release
 | `Ctrl + E` / `Esc` | 返回阅读模式 |
 | `Ctrl + S` | 保存文档（保留原始 CRLF / LF） |
 | `Ctrl + F` | 页内搜索与高亮跳转 |
+| `Ctrl + Shift + E` | 展开 / 收起本地文件夹侧栏 |
 | `Ctrl + \` | 展开 / 收起悬浮目录 |
 | `Ctrl + W` | 关闭当前标签页 |
 

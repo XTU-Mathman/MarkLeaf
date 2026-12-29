@@ -37,27 +37,33 @@ const markleafHighlight = HighlightStyle.define([
 export function EditorView({
   tab,
   onChange,
+  onCursorLineChange,
   onSave,
   onExitToRead,
 }: {
   tab: TabDoc
   onChange: (content: string) => void
+  onCursorLineChange: (line: number) => void
   onSave: () => void
-  onExitToRead: () => void
+  onExitToRead: (cursorLine: number) => void
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<CMView | null>(null)
   const onChangeRef = useRef(onChange)
+  const onCursorLineRef = useRef(onCursorLineChange)
   const onSaveRef = useRef(onSave)
   const onExitRef = useRef(onExitToRead)
 
   onChangeRef.current = onChange
+  onCursorLineRef.current = onCursorLineChange
   onSaveRef.current = onSave
   onExitRef.current = onExitToRead
 
   useEffect(() => {
     const parent = hostRef.current
     if (!parent) return
+
+    const currentLineOf = (v: CMView) => v.state.doc.lineAt(v.state.selection.main.head).number
 
     const state = EditorState.create({
       doc: tab.content,
@@ -81,15 +87,15 @@ export function EditorView({
           },
           {
             key: 'Mod-e',
-            run: () => {
-              onExitRef.current()
+            run: (v) => {
+              onExitRef.current(currentLineOf(v))
               return true
             },
           },
           {
             key: 'Escape',
-            run: () => {
-              onExitRef.current()
+            run: (v) => {
+              onExitRef.current(currentLineOf(v))
               return true
             },
           },
@@ -102,6 +108,9 @@ export function EditorView({
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString())
           }
+          if (update.selectionSet || update.docChanged) {
+            onCursorLineRef.current(update.state.doc.lineAt(update.state.selection.main.head).number)
+          }
         }),
       ],
     })
@@ -109,10 +118,10 @@ export function EditorView({
     const view = new CMView({ state, parent })
     viewRef.current = view
 
-    // Jump to target source line when transitioning from read mode
     const lineCount = state.doc.lines
     const targetLine = Math.min(Math.max(1, tab.editTargetLine ?? 1), lineCount)
     const lineInfo = state.doc.line(targetLine)
+    onCursorLineRef.current(targetLine)
     view.dispatch({
       selection: { anchor: lineInfo.from },
       effects: CMView.scrollIntoView(lineInfo.from, { y: 'center' }),
@@ -123,7 +132,6 @@ export function EditorView({
       view.destroy()
       viewRef.current = null
     }
-    // Re-create only when switching tab id
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id])
 
@@ -134,7 +142,6 @@ export function EditorView({
     <div className="ml-editor-shell relative flex h-full w-full flex-col pt-[44px]">
       <div ref={hostRef} className="min-h-0 flex-1 overflow-hidden" />
 
-      {/* Minimal status footer for auxiliary edit mode */}
       <div
         className="flex h-[32px] shrink-0 items-center justify-between border-t px-4 text-[11.5px]"
         style={{
@@ -151,7 +158,7 @@ export function EditorView({
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="hidden sm:inline">Esc / Ctrl+E 返回阅读</span>
+          <span className="hidden sm:inline">Esc / Ctrl+E 返回阅读并定位</span>
           <button
             type="button"
             onClick={onSave}

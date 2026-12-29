@@ -1,5 +1,15 @@
 import { create } from 'zustand'
-import type { FontId, ReaderSettings, RecentFile, TabDoc, ThemeId, WidthId } from '../types'
+import type {
+  FolderNode,
+  FolderScanResult,
+  FontId,
+  LeftPanelMode,
+  ReaderSettings,
+  RecentFile,
+  TabDoc,
+  ThemeId,
+  WidthId,
+} from '../types'
 import { WELCOME_MARKDOWN } from '../core/welcomeDoc'
 
 const SETTINGS_KEY = 'markleaf.settings.v1'
@@ -75,7 +85,6 @@ function saveScrollPosition(docKey: string, scrollTop: number) {
   try {
     const map = loadScrollMap()
     map[docKey] = Math.round(scrollTop)
-    // Cap stored keys to prevent unbounded growth
     const keys = Object.keys(map)
     if (keys.length > 200) {
       delete map[keys[0]]
@@ -112,6 +121,7 @@ function createWelcomeTab(): TabDoc {
     isWelcome: true,
     mode: 'read',
     editTargetLine: null,
+    readTargetLine: null,
     scrollTop: 0,
     updatedAt: Date.now(),
   }
@@ -126,9 +136,13 @@ interface AppState {
   activeTabId: string
   settings: ReaderSettings
   recentFiles: RecentFile[]
-  tocOpen: boolean
+  leftPanel: LeftPanelMode
   searchOpen: boolean
   settingsOpen: boolean
+  folderRootPath: string | null
+  folderRootName: string | null
+  folderTree: FolderNode[]
+  folderTruncated: boolean
   toast: { message: string; tone?: 'info' | 'success' | 'warn' } | null
 
   // Actions
@@ -145,9 +159,12 @@ interface AppState {
   markSaved: (id: string, content: string, newPath?: string, newName?: string) => void
   applyExternalChange: (path: string, content: string) => void
   setMode: (id: string, mode: 'read' | 'edit', targetLine?: number | null) => void
+  clearReadTargetLine: (id: string) => void
   setScrollTop: (id: string, scrollTop: number) => void
   updateSettings: (partial: Partial<ReaderSettings>) => void
-  setTocOpen: (open: boolean) => void
+  setLeftPanel: (panel: LeftPanelMode) => void
+  toggleLeftPanel: (panel: 'toc' | 'folder') => void
+  setFolderScan: (scan: FolderScanResult | null) => void
   setSearchOpen: (open: boolean) => void
   setSettingsOpen: (open: boolean) => void
   showToast: (message: string, tone?: 'info' | 'success' | 'warn') => void
@@ -164,16 +181,19 @@ export const useAppStore = create<AppState>((set, get) => {
     activeTabId: initialTab.id,
     settings: loadJson<ReaderSettings>(SETTINGS_KEY, DEFAULT_SETTINGS),
     recentFiles: loadArray<RecentFile>(RECENT_KEY),
-    tocOpen: false,
+    leftPanel: 'none',
     searchOpen: false,
     settingsOpen: false,
+    folderRootPath: null,
+    folderRootName: null,
+    folderTree: [],
+    folderTruncated: false,
     toast: null,
 
     openDocument: ({ path, name, content, webHandle }) => {
       const { tabs, recentFiles } = get()
       const eol = detectEol(content)
 
-      // Deduplicate by path when available
       if (path) {
         const existing = tabs.find((t) => t.path?.toLowerCase() === path.toLowerCase())
         if (existing) {
@@ -193,11 +213,11 @@ export const useAppStore = create<AppState>((set, get) => {
         webHandle: webHandle ?? null,
         mode: 'read',
         editTargetLine: null,
+        readTargetLine: null,
         scrollTop: savedScroll,
         updatedAt: Date.now(),
       }
 
-      // Replace unmodified welcome tab when opening first real document
       const shouldReplaceWelcome =
         tabs.length === 1 && tabs[0].isWelcome && tabs[0].content === tabs[0].savedContent
 
@@ -233,6 +253,7 @@ export const useAppStore = create<AppState>((set, get) => {
         eol: '\n',
         mode: 'edit',
         editTargetLine: 3,
+        readTargetLine: null,
         scrollTop: 0,
         updatedAt: Date.now(),
       }
@@ -306,8 +327,20 @@ export const useAppStore = create<AppState>((set, get) => {
     setMode: (id, mode, targetLine = null) =>
       set((state) => ({
         tabs: state.tabs.map((t) =>
-          t.id === id ? { ...t, mode, editTargetLine: targetLine ?? null } : t,
+          t.id === id
+            ? {
+                ...t,
+                mode,
+                editTargetLine: mode === 'edit' ? (targetLine ?? null) : null,
+                readTargetLine: mode === 'read' ? (targetLine ?? null) : null,
+              }
+            : t,
         ),
+      })),
+
+    clearReadTargetLine: (id) =>
+      set((state) => ({
+        tabs: state.tabs.map((t) => (t.id === id ? { ...t, readTargetLine: null } : t)),
       })),
 
     setScrollTop: (id, scrollTop) => {
@@ -329,9 +362,34 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ settings: next })
     },
 
-    setTocOpen: (open) => set({ tocOpen: open, ...(open ? { settingsOpen: false } : {}) }),
+    setLeftPanel: (panel) =>
+      set({ leftPanel: panel, ...(panel !== 'none' ? { settingsOpen: false } : {}) }),
+
+    toggleLeftPanel: (panel) =>
+      set((state) => {
+        const next = state.leftPanel === panel ? 'none' : panel
+        return { leftPanel: next, ...(next !== 'none' ? { settingsOpen: false } : {}) }
+      }),
+
+    setFolderScan: (scan) =>
+      set(
+        scan
+          ? {
+              folderRootPath: scan.rootPath,
+              folderRootName: scan.rootName,
+              folderTree: scan.tree,
+              folderTruncated: scan.truncated,
+            }
+          : {
+              folderRootPath: null,
+              folderRootName: null,
+              folderTree: [],
+              folderTruncated: false,
+            },
+      ),
+
     setSearchOpen: (open) => set({ searchOpen: open }),
-    setSettingsOpen: (open) => set({ settingsOpen: open, ...(open ? { tocOpen: false } : {}) }),
+    setSettingsOpen: (open) => set({ settingsOpen: open, ...(open ? { leftPanel: 'none' } : {}) }),
 
     showToast: (message, tone = 'info') => {
       if (toastTimer) window.clearTimeout(toastTimer)

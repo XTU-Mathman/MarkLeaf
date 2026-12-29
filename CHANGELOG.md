@@ -2,6 +2,22 @@
 
 所有显著变更都会记录在此文件中。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## v0.3.0 — 2026-12-29
+
+### 新增
+
+- **可折叠本地文件夹侧栏（`Ctrl+Shift+E`）**：默认收起零干扰，支持打开本地文件夹或自动加载当前文档所在目录，提供目录树展开/折叠、文件名实时筛选、刷新与当前文档高亮；展开时正文自动让出 `296px` 不遮挡内容。
+- **GitHub / Obsidian Callouts 提示块**：原生渲染 `> [!NOTE]`、`[!TIP]`、`[!IMPORTANT]`、`[!WARNING]`、`[!CAUTION]`（支持自定义标题），4 套主题专属配色。
+- **「编辑 → 阅读」反向行号精准回锚**：按 `Esc` / `Ctrl+E` 或点击「返回阅读」时，按编辑器当前光标所在行回锚至阅读区对应段落并伴随轻柔聚焦提示。
+- **阅读态直接勾选任务清单**：点击 `- [ ]` / `- [x]` 复选框直接精准写回原 `.md` 文件对应行，严格保留其余内容与原始 CRLF/LF 换行符。
+- **大文档 Web Worker 异步解析**：超过 40,000 字符的长文档自动交由后台 Worker 线程编译，释放主线程滚动与交互流畅度。
+- **静默版本更新检查**：桌面版启动后在后台低优先级检查 GitHub Releases，若有新版仅在顶栏显示极轻胶囊提示，绝不弹窗打扰。
+- **自动化测试与 Winget 模板**：引入 Vitest 核心单元测试并接入 GitHub Actions 发布门禁；提供 `packaging/winget/` 清单模板。
+
+### 工程重构
+
+- 将近 600 行的 `MainWindow.xaml.cs` 拆分为 `WindowStateStore`、`FileWatcherService`、`FolderScanner` 与 `UpdateChecker` 四个独立服务，并统一 RPC 响应的 camelCase JSON 序列化规范。
+
 ## v0.2.0 — 2026-12-29
 
 ### 新增

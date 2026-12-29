@@ -72,7 +72,6 @@ function DocImage({
 }
 
 function applySearchHighlight(root: HTMLElement, query: string): HTMLElement[] {
-  // Remove previous highlights
   const existing = root.querySelectorAll('mark.ml-search-hit')
   existing.forEach((mark) => {
     const parent = mark.parentNode
@@ -140,7 +139,8 @@ export function ReaderView({
   tab,
   hast,
   toc,
-  tocOpen,
+  leftPanelOpen,
+  isCompiling,
   frontmatter,
   readingMinutes,
   charCount,
@@ -151,6 +151,7 @@ export function ReaderView({
   onProgressChange,
   onQuietChange,
   onDoubleClickEdit,
+  onToggleTask,
   onOpenRelativeMd,
   onZoom,
   scrollContainerRef,
@@ -158,7 +159,8 @@ export function ReaderView({
   tab: TabDoc
   hast: Root
   toc: TocItem[]
-  tocOpen: boolean
+  leftPanelOpen: boolean
+  isCompiling: boolean
   frontmatter: FrontmatterEntry[]
   readingMinutes: number
   charCount: number
@@ -169,12 +171,14 @@ export function ReaderView({
   onProgressChange: (ratio: number) => void
   onQuietChange: (quiet: boolean) => void
   onDoubleClickEdit: (line: number | null) => void
+  onToggleTask: (line: number, checked: boolean) => void
   onOpenRelativeMd: (relativeHref: string) => void
   onZoom: (content: LightboxContent) => void
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
 }) {
   const showFrontmatter = useAppStore((s) => s.settings.showFrontmatter)
   const setScrollTop = useAppStore((s) => s.setScrollTop)
+  const clearReadTargetLine = useAppStore((s) => s.clearReadTargetLine)
   const articleRef = useRef<HTMLElement>(null)
   const hitsRef = useRef<HTMLElement[]>([])
   const saveTimerRef = useRef<number | null>(null)
@@ -204,6 +208,26 @@ export function ReaderView({
       img: (props: React.ImgHTMLAttributes<HTMLImageElement>) => (
         <DocImage src={props.src} alt={props.alt} docPath={tab.path} onZoom={onZoom} />
       ),
+      input: (
+        props: React.InputHTMLAttributes<HTMLInputElement> & {
+          node?: Element
+          'data-task-line'?: string
+        },
+      ) => {
+        const taskLineRaw = props['data-task-line'] ?? props.node?.properties?.['data-task-line']
+        const taskLine = taskLineRaw ? Number(taskLineRaw) : null
+        if (props.type === 'checkbox' && taskLine && Number.isFinite(taskLine)) {
+          return (
+            <input
+              type="checkbox"
+              checked={Boolean(props.checked)}
+              onChange={(e) => onToggleTask(taskLine, e.target.checked)}
+              title="点击切换任务完成状态"
+            />
+          )
+        }
+        return <input {...props} readOnly />
+      },
       a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
         const href = props.href ?? ''
         const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -243,18 +267,50 @@ export function ReaderView({
       passNode: true,
       components,
     })
-  }, [hast, tab.path, onZoom, onOpenRelativeMd])
+  }, [hast, tab.path, onZoom, onToggleTask, onOpenRelativeMd])
 
-  // Restore scroll position when switching tabs
+  // Reverse anchor: jump smoothly to cursor line when returning from edit -> read
+  useEffect(() => {
+    const targetLine = tab.readTargetLine
+    const article = articleRef.current
+    if (!targetLine || !article || isCompiling) return
+
+    const blocks = Array.from(article.querySelectorAll<HTMLElement>('[data-line]'))
+    let best: HTMLElement | null = null
+    let bestLine = -1
+    for (const block of blocks) {
+      const line = Number(block.dataset.line)
+      if (!Number.isFinite(line)) continue
+      if (line <= targetLine && line >= bestLine) {
+        best = block
+        bestLine = line
+      }
+    }
+    if (!best && blocks.length > 0) best = blocks[0]
+
+    if (best) {
+      best.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' })
+      best.classList.remove('ml-anchor-flash')
+      void best.offsetWidth
+      best.classList.add('ml-anchor-flash')
+      const el = best
+      window.setTimeout(() => el.classList.remove('ml-anchor-flash'), 1200)
+    }
+
+    lastScrollTabRef.current = tab.id
+    clearReadTargetLine(tab.id)
+  }, [tab.id, tab.readTargetLine, renderedContent, isCompiling, clearReadTargetLine])
+
+  // Restore scroll position when switching tabs (skip when reverse anchor is active)
   useEffect(() => {
     const el = scrollContainerRef.current
-    if (!el) return
+    if (!el || tab.readTargetLine) return
     if (lastScrollTabRef.current !== tab.id) {
       el.scrollTop = tab.scrollTop
       lastScrollTabRef.current = tab.id
       onQuietChange(tab.scrollTop > 72)
     }
-  }, [tab.id, tab.scrollTop, scrollContainerRef, onQuietChange])
+  }, [tab.id, tab.scrollTop, tab.readTargetLine, scrollContainerRef, onQuietChange])
 
   // Search highlight & scroll
   useEffect(() => {
@@ -285,7 +341,6 @@ export function ReaderView({
     onProgressChange(ratio)
     onQuietChange(el.scrollTop > 72)
 
-    // ScrollSpy for TOC
     if (toc.length > 0) {
       let currentId: string | null = toc[0].id
       const containerTop = el.getBoundingClientRect().top
@@ -302,7 +357,6 @@ export function ReaderView({
       onActiveHeadingChange(currentId)
     }
 
-    // Debounced persist scroll position
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
     saveTimerRef.current = window.setTimeout(() => {
       setScrollTop(tab.id, el.scrollTop)
@@ -311,7 +365,6 @@ export function ReaderView({
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement
-    // Don't hijack double-click on interactive elements
     if (target.closest('a, button, img, .ml-mermaid-card, .ml-codeblock-header, input')) return
     const lineNode = target.closest('[data-line]') as HTMLElement | null
     const lineNum = lineNode?.dataset.line ? Number(lineNode.dataset.line) : null
@@ -324,11 +377,24 @@ export function ReaderView({
       onScroll={handleScroll}
       className="ml-edit-hint-enabled h-full w-full overflow-y-auto px-6 pb-28 pt-[78px] transition-[padding-left] duration-200 ease-out"
       style={{
-        paddingLeft: tocOpen ? '296px' : undefined,
+        paddingLeft: leftPanelOpen ? '296px' : undefined,
       }}
     >
+      {isCompiling && (
+        <div
+          data-no-print
+          className="fixed right-5 top-[54px] z-30 rounded-full border px-3 py-1 text-[11px] backdrop-blur-md"
+          style={{
+            background: 'var(--ml-bg-surface)',
+            borderColor: 'var(--ml-border)',
+            color: 'var(--ml-text-muted)',
+          }}
+        >
+          正在后台解析长文档…
+        </div>
+      )}
+
       <div className="mx-auto w-full" style={{ maxWidth: 'calc(var(--ml-read-width) + 200px)' }}>
-        {/* Compact Frontmatter Metadata Card */}
         {showFrontmatter && frontmatter.length > 0 && (
           <div
             className="mx-auto mb-8 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border px-4 py-3 text-xs"
@@ -352,7 +418,6 @@ export function ReaderView({
           </div>
         )}
 
-        {/* Main Editorial Article */}
         <article
           ref={articleRef}
           onDoubleClick={handleDoubleClick}
@@ -361,7 +426,6 @@ export function ReaderView({
           {renderedContent}
         </article>
 
-        {/* Quiet Colophon Footer */}
         <footer
           className="mx-auto mt-16 flex flex-wrap items-center justify-between gap-3 border-t pt-5 text-xs"
           style={{
