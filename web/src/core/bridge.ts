@@ -1,6 +1,8 @@
 import type {
   DesktopBridge,
   FolderScanResult,
+  FolderSearchResult,
+  SnapPreset,
   UpdateCheckResult,
   WindowsIntegrationStatus,
 } from '../types'
@@ -100,6 +102,10 @@ function createWebView2Bridge(): DesktopBridge | null {
       invoke<{ path: string; name: string; content: string } | null>('openFileDialog'),
     openFolderDialog: () => invoke<FolderScanResult | null>('openFolderDialog'),
     listFolder: (path) => invoke<FolderScanResult | null>('listFolder', { path }),
+    searchFolder: (rootPath, query) =>
+      invoke<FolderSearchResult>('searchFolder', { rootPath, query }),
+    watchFolder: (rootPath) => invoke<void>('watchFolder', { rootPath }),
+    unwatchFolder: () => invoke<void>('unwatchFolder'),
     readFile: (path) =>
       invoke<{ path: string; name: string; content: string } | null>('readFile', { path }),
     saveFile: (path, content) => invoke<boolean>('saveFile', { path, content }),
@@ -108,6 +114,7 @@ function createWebView2Bridge(): DesktopBridge | null {
     exportPdf: (suggestedName) =>
       invoke<{ ok: boolean; path: string } | null>('exportPdf', { suggestedName }),
     checkForUpdate: () => invoke<UpdateCheckResult>('checkForUpdate'),
+    openLogsFolder: () => invoke<void>('openLogsFolder'),
     getWindowsIntegrationStatus: () =>
       invoke<WindowsIntegrationStatus>('getWindowsIntegrationStatus'),
     setWindowsIntegration: (opts) =>
@@ -117,11 +124,14 @@ function createWebView2Bridge(): DesktopBridge | null {
       invoke<string | null>('resolveLocalAsset', { docPath, relativeSrc }),
     windowAction: (action) => invoke<void>('windowAction', { action }),
     windowDrag: () => invoke<void>('windowDrag'),
+    snapWindow: (preset: SnapPreset) => invoke<void>('snapWindow', { preset }),
     setTitleBarTheme: (isDark, bgHex) => invoke<void>('setTitleBarTheme', { isDark, bgHex }),
     watchFile: (path) => invoke<void>('watchFile', { path }),
     unwatchFile: (path) => invoke<void>('unwatchFile', { path }),
     onFileChanged: (cb) =>
       on('fileChanged', (payload) => cb(payload as { path: string; content: string })),
+    onFolderChanged: (cb) =>
+      on('folderChanged', (payload) => cb(payload as FolderScanResult)),
     onOpenFiles: (cb) =>
       on('openFiles', (payload) =>
         cb(payload as Array<{ path: string; name: string; content: string }>),

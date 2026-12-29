@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { compileMarkdown, type CompiledMarkdown } from './markdown'
+import { compileMarkdown, type CompiledMarkdown, type CompileOptions } from './markdown'
 
-/** Documents at or above this character threshold compile off the main thread. */
 const WORKER_CHAR_THRESHOLD = 40_000
 
 let sharedWorker: Worker | null = null
@@ -26,19 +25,25 @@ const EMPTY_COMPILED: CompiledMarkdown = {
   hast: { type: 'root', children: [] },
   toc: [],
   frontmatter: [],
+  footnotes: {},
   readingMinutes: 1,
   charCount: 0,
 }
 
-export function useCompiledMarkdown(markdown: string): {
+export function useCompiledMarkdown(
+  markdown: string,
+  options: CompileOptions = {},
+): {
   compiled: CompiledMarkdown
   isCompiling: boolean
 } {
-  const useAsync = markdown.length >= WORKER_CHAR_THRESHOLD && typeof Worker !== 'undefined' && !workerBroken
+  const cjkSpacing = Boolean(options.cjkSpacing)
+  const useAsync =
+    markdown.length >= WORKER_CHAR_THRESHOLD && typeof Worker !== 'undefined' && !workerBroken
 
   const syncCompiled = useMemo(
-    () => (useAsync ? null : compileMarkdown(markdown)),
-    [markdown, useAsync],
+    () => (useAsync ? null : compileMarkdown(markdown, { cjkSpacing })),
+    [markdown, cjkSpacing, useAsync],
   )
 
   const [asyncCompiled, setAsyncCompiled] = useState<CompiledMarkdown | null>(null)
@@ -53,7 +58,7 @@ export function useCompiledMarkdown(markdown: string): {
 
     const worker = getSharedWorker()
     if (!worker) {
-      setAsyncCompiled(compileMarkdown(markdown))
+      setAsyncCompiled(compileMarkdown(markdown, { cjkSpacing }))
       setIsCompiling(false)
       return
     }
@@ -70,20 +75,20 @@ export function useCompiledMarkdown(markdown: string): {
     const handleError = () => {
       workerBroken = true
       if (reqId === reqIdRef.current) {
-        setAsyncCompiled(compileMarkdown(markdown))
+        setAsyncCompiled(compileMarkdown(markdown, { cjkSpacing }))
         setIsCompiling(false)
       }
     }
 
     worker.addEventListener('message', handleMessage)
     worker.addEventListener('error', handleError)
-    worker.postMessage({ id: reqId, markdown })
+    worker.postMessage({ id: reqId, markdown, options: { cjkSpacing } })
 
     return () => {
       worker.removeEventListener('message', handleMessage)
       worker.removeEventListener('error', handleError)
     }
-  }, [markdown, useAsync])
+  }, [markdown, cjkSpacing, useAsync])
 
   return {
     compiled: syncCompiled ?? asyncCompiled ?? EMPTY_COMPILED,

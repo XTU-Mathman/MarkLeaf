@@ -10,11 +10,15 @@
     <RootNamespace>MarkLeaf</RootNamespace>
     <ApplicationTitle>MarkLeaf</ApplicationTitle>
     <ApplicationIcon>Assets\markleaf.ico</ApplicationIcon>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Authors>MarkLeaf Project</Authors>
     <Description>轻量、舒适的 Windows Markdown 阅读器</Description>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="MarkLeaf.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <Resource Include="Assets\markleaf.ico" />

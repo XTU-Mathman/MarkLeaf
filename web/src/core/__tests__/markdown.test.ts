@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { visit } from 'unist-util-visit'
 import type { Element } from 'hast'
 import { compileMarkdown, extractFrontmatter } from '../markdown'
-import { compareSemver, toggleTaskAtLine } from '../markdownUtils'
+import { compareSemver, toggleHighlightAroundLine, toggleTaskAtLine } from '../markdownUtils'
 import { detectEol } from '../../stores/appStore'
 
 describe('compileMarkdown', () => {
@@ -122,6 +122,61 @@ describe('compileMarkdown', () => {
 
   it('returns empty frontmatter when absent', () => {
     expect(extractFrontmatter('# No frontmatter')).toEqual({ entries: [], lineCount: 0 })
+  })
+
+  it('extracts GFM footnote definitions for hover previews', () => {
+    const md = '正文引用[^note1]。\n\n[^note1]: 这是脚注预览内容。'
+    const res = compileMarkdown(md)
+    const values = Object.values(res.footnotes)
+    expect(values.length).toBe(1)
+    expect(values[0]).toContain('这是脚注预览内容')
+  })
+
+  it('injects optical CJK/Latin gap spans only when cjkSpacing is enabled and skips code', () => {
+    const md = '中文MarkLeaf阅读器与 `中文Code` 测试。'
+    const withGap = compileMarkdown(md, { cjkSpacing: true })
+    const withoutGap = compileMarkdown(md, { cjkSpacing: false })
+
+    let gapsEnabled = 0
+    let gapsInCode = 0
+    visit(withGap.hast, 'element', (node: Element) => {
+      if (node.tagName === 'code') {
+        visit(node, 'element', (inner: Element) => {
+          if (String(inner.properties?.className ?? '').includes('ml-cjk-gap')) gapsInCode++
+        })
+      }
+      if (String(node.properties?.className ?? '').includes('ml-cjk-gap')) gapsEnabled++
+    })
+
+    let gapsDisabled = 0
+    visit(withoutGap.hast, 'element', (node: Element) => {
+      if (String(node.properties?.className ?? '').includes('ml-cjk-gap')) gapsDisabled++
+    })
+
+    expect(gapsEnabled).toBeGreaterThanOrEqual(2)
+    expect(gapsInCode).toBe(0)
+    expect(gapsDisabled).toBe(0)
+  })
+})
+
+describe('toggleHighlightAroundLine', () => {
+  it('wraps and unwraps inline <mark> highlights while preserving CRLF', () => {
+    const src = '# Title\r\n这是一段用于测试荧光笔高亮的正文。\r\n第三行'
+    const added = toggleHighlightAroundLine(src, 2, '荧光笔高亮')
+    expect(added).not.toBeNull()
+    expect(added!.action).toBe('added')
+    expect(added!.content).toBe('# Title\r\n这是一段用于测试<mark>荧光笔高亮</mark>的正文。\r\n第三行')
+
+    const removed = toggleHighlightAroundLine(added!.content, 2, '荧光笔高亮')
+    expect(removed).not.toBeNull()
+    expect(removed!.action).toBe('removed')
+    expect(removed!.content).toBe(src)
+  })
+
+  it('rejects multiline or unmatched selections safely', () => {
+    const src = '第一行\n第二行'
+    expect(toggleHighlightAroundLine(src, 1, '第一行\n第二行')).toBeNull()
+    expect(toggleHighlightAroundLine(src, 1, '不存在的文本')).toBeNull()
   })
 })
 

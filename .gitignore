@@ -3,6 +3,9 @@ web/dist/
 web/*.tsbuildinfo
 desktop/bin/
 desktop/obj/
+desktop.Tests/bin/
+desktop.Tests/obj/
+dist-installer/
 *.user
 *.suo
 .DS_Store

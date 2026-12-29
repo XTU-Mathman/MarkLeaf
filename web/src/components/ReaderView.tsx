@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import type { Element, Root, Text } from 'hast'
@@ -8,6 +8,7 @@ import { useAppStore } from '../stores/appStore'
 import type { FrontmatterEntry, TabDoc, TocItem } from '../types'
 import { CodeBlock } from './CodeBlock'
 import type { LightboxContent } from './Lightbox'
+import { SelectionPopover, type SelectionState } from './SelectionPopover'
 
 function getRawText(node: unknown): string {
   if (!node || typeof node !== 'object') return ''
@@ -139,6 +140,7 @@ export function ReaderView({
   tab,
   hast,
   toc,
+  footnotes,
   leftPanelOpen,
   isCompiling,
   frontmatter,
@@ -152,6 +154,7 @@ export function ReaderView({
   onQuietChange,
   onDoubleClickEdit,
   onToggleTask,
+  onToggleHighlight,
   onOpenRelativeMd,
   onZoom,
   scrollContainerRef,
@@ -159,6 +162,7 @@ export function ReaderView({
   tab: TabDoc
   hast: Root
   toc: TocItem[]
+  footnotes: Record<string, string>
   leftPanelOpen: boolean
   isCompiling: boolean
   frontmatter: FrontmatterEntry[]
@@ -172,17 +176,31 @@ export function ReaderView({
   onQuietChange: (quiet: boolean) => void
   onDoubleClickEdit: (line: number | null) => void
   onToggleTask: (line: number, checked: boolean) => void
+  onToggleHighlight: (line: number, text: string) => void
   onOpenRelativeMd: (relativeHref: string) => void
   onZoom: (content: LightboxContent) => void
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
 }) {
   const showFrontmatter = useAppStore((s) => s.settings.showFrontmatter)
+  const focusMode = useAppStore((s) => s.settings.focusMode)
   const setScrollTop = useAppStore((s) => s.setScrollTop)
   const clearReadTargetLine = useAppStore((s) => s.clearReadTargetLine)
+  const showToast = useAppStore((s) => s.showToast)
+
   const articleRef = useRef<HTMLElement>(null)
   const hitsRef = useRef<HTMLElement[]>([])
   const saveTimerRef = useRef<number | null>(null)
   const lastScrollTabRef = useRef<string | null>(null)
+
+  const [selectionState, setSelectionState] = useState<SelectionState | null>(null)
+  const [footnoteTip, setFootnoteTip] = useState<{
+    label: string
+    text: string
+    top: number
+    left: number
+  } | null>(null)
+
+  const clearSelectionPopover = useCallback(() => setSelectionState(null), [])
 
   const renderedContent = useMemo(() => {
     const components: Partial<Components> = {
@@ -228,8 +246,16 @@ export function ReaderView({
         }
         return <input {...props} readOnly />
       },
-      a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+      a: (
+        props: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
+          'data-footnote-ref'?: string | boolean
+        },
+      ) => {
         const href = props.href ?? ''
+        const isFootnoteRef = props['data-footnote-ref'] !== undefined
+        const footnoteId = isFootnoteRef && href.startsWith('#') ? href.slice(1) : null
+        const footnoteText = footnoteId ? footnotes[footnoteId] : undefined
+
         const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
           if (!href) return
           if (href.startsWith('#')) {
@@ -253,7 +279,25 @@ export function ReaderView({
           }
         }
         return (
-          <a href={href} title={props.title} onClick={handleClick}>
+          <a
+            href={href}
+            title={props.title}
+            data-footnote-ref={props['data-footnote-ref']}
+            onClick={handleClick}
+            onMouseEnter={(e) => {
+              if (!footnoteText) return
+              const rect = e.currentTarget.getBoundingClientRect()
+              setFootnoteTip({
+                label: e.currentTarget.textContent ?? '注',
+                text: footnoteText,
+                top: Math.max(58, rect.top - 10),
+                left: Math.min(window.innerWidth - 180, Math.max(180, rect.left + rect.width / 2)),
+              })
+            }}
+            onMouseLeave={() => {
+              if (footnoteText) setFootnoteTip(null)
+            }}
+          >
             {props.children}
           </a>
         )
@@ -267,9 +311,9 @@ export function ReaderView({
       passNode: true,
       components,
     })
-  }, [hast, tab.path, onZoom, onToggleTask, onOpenRelativeMd])
+  }, [hast, tab.path, footnotes, onZoom, onToggleTask, onOpenRelativeMd])
 
-  // Reverse anchor: jump smoothly to cursor line when returning from edit -> read
+  // Reverse anchor: jump smoothly to target line when returning from edit -> read or folder search
   useEffect(() => {
     const targetLine = tab.readTargetLine
     const article = articleRef.current
@@ -301,7 +345,7 @@ export function ReaderView({
     clearReadTargetLine(tab.id)
   }, [tab.id, tab.readTargetLine, renderedContent, isCompiling, clearReadTargetLine])
 
-  // Restore scroll position when switching tabs (skip when reverse anchor is active)
+  // Restore scroll position when switching tabs
   useEffect(() => {
     const el = scrollContainerRef.current
     if (!el || tab.readTargetLine) return
@@ -311,6 +355,12 @@ export function ReaderView({
       onQuietChange(tab.scrollTop > 72)
     }
   }, [tab.id, tab.scrollTop, tab.readTargetLine, scrollContainerRef, onQuietChange])
+
+  // Dismiss selection popover on outside click / key / tab switch
+  useEffect(() => {
+    setSelectionState(null)
+    setFootnoteTip(null)
+  }, [tab.id, tab.content])
 
   // Search highlight & scroll
   useEffect(() => {
@@ -334,6 +384,8 @@ export function ReaderView({
   }, [searchActiveIndex, searchQuery])
 
   const handleScroll = () => {
+    setSelectionState(null)
+    setFootnoteTip(null)
     const el = scrollContainerRef.current
     if (!el) return
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight)
@@ -363,9 +415,77 @@ export function ReaderView({
     }, 180)
   }
 
+  const handleMouseUp = () => {
+    const article = articleRef.current
+    if (!article) return
+    const sel = window.getSelection()
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectionState(null)
+      return
+    }
+
+    const text = sel.toString().trim()
+    if (text.length < 2 || text.length > 220 || text.includes('\n')) {
+      setSelectionState(null)
+      return
+    }
+
+    const range = sel.getRangeAt(0)
+    const containerEl =
+      range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.commonAncestorContainer as HTMLElement)
+        : range.commonAncestorContainer.parentElement
+
+    if (
+      !containerEl ||
+      !article.contains(containerEl) ||
+      containerEl.closest('pre, code, .katex, .ml-mermaid-card, .ml-codeblock-header')
+    ) {
+      setSelectionState(null)
+      return
+    }
+
+    const lineNode = containerEl.closest('[data-line]') as HTMLElement | null
+    const lineNum = lineNode?.dataset.line ? Number(lineNode.dataset.line) : null
+    if (!lineNum || !Number.isFinite(lineNum)) {
+      setSelectionState(null)
+      return
+    }
+
+    const rect = range.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionState(null)
+      return
+    }
+
+    const isMarked = Boolean(containerEl.closest('mark:not(.ml-search-hit)'))
+    setSelectionState({
+      text,
+      line: lineNum,
+      isMarked,
+      top: Math.max(54, rect.top - 8),
+      left: Math.min(window.innerWidth - 130, Math.max(130, rect.left + rect.width / 2)),
+    })
+  }
+
+  const handleArticleClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (!focusMode) return
+    const article = articleRef.current
+    if (!article) return
+    let node = e.target as HTMLElement | null
+    while (node && node.parentElement !== article) {
+      node = node.parentElement
+    }
+    article.querySelectorAll('.is-focus-block').forEach((el) => el.classList.remove('is-focus-block'))
+    if (node && node.parentElement === article) {
+      node.classList.add('is-focus-block')
+    }
+  }
+
   const handleDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement
     if (target.closest('a, button, img, .ml-mermaid-card, .ml-codeblock-header, input')) return
+    setSelectionState(null)
     const lineNode = target.closest('[data-line]') as HTMLElement | null
     const lineNum = lineNode?.dataset.line ? Number(lineNode.dataset.line) : null
     onDoubleClickEdit(lineNum && Number.isFinite(lineNum) ? lineNum : null)
@@ -375,7 +495,12 @@ export function ReaderView({
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
-      className="ml-edit-hint-enabled h-full w-full overflow-y-auto px-6 pb-28 pt-[78px] transition-[padding-left] duration-200 ease-out"
+      onMouseDown={() => {
+        if (selectionState) clearSelectionPopover()
+      }}
+      className={`ml-edit-hint-enabled h-full w-full overflow-y-auto px-6 pb-28 pt-[78px] transition-[padding-left] duration-200 ease-out ${
+        focusMode ? 'ml-focus-mode' : ''
+      }`}
       style={{
         paddingLeft: leftPanelOpen ? '296px' : undefined,
       }}
@@ -420,6 +545,8 @@ export function ReaderView({
 
         <article
           ref={articleRef}
+          onClick={handleArticleClick}
+          onMouseUp={handleMouseUp}
           onDoubleClick={handleDoubleClick}
           className="ml-prose ml-animate-in"
         >
@@ -444,9 +571,59 @@ export function ReaderView({
               预计阅读 {readingMinutes} 分钟
             </span>
           </div>
-          <span className="opacity-80">双击任意段落或按 E 进入辅助编辑</span>
+          <span className="opacity-80">划选文本可荧光笔高亮 · 双击段落或按 E 进入编辑</span>
         </footer>
       </div>
+
+      {/* Floating text selection highlighter / copy / edit toolbar */}
+      <SelectionPopover
+        selection={selectionState}
+        onToggleHighlight={() => {
+          if (!selectionState) return
+          onToggleHighlight(selectionState.line, selectionState.text)
+          window.getSelection()?.removeAllRanges()
+          setSelectionState(null)
+        }}
+        onCopy={() => {
+          if (!selectionState) return
+          void navigator.clipboard.writeText(selectionState.text).then(() => {
+            showToast('已复制选中文本', 'success')
+          })
+          window.getSelection()?.removeAllRanges()
+          setSelectionState(null)
+        }}
+        onEditLine={() => {
+          if (!selectionState) return
+          const targetLine = selectionState.line
+          window.getSelection()?.removeAllRanges()
+          setSelectionState(null)
+          onDoubleClickEdit(targetLine)
+        }}
+      />
+
+      {/* Footnote hover preview card */}
+      {footnoteTip && (
+        <div
+          data-no-print
+          className="ml-animate-in pointer-events-none fixed z-50 max-w-[340px] -translate-x-1/2 -translate-y-full rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed backdrop-blur-xl"
+          style={{
+            top: `${footnoteTip.top}px`,
+            left: `${footnoteTip.left}px`,
+            background: 'var(--ml-bg-surface)',
+            borderColor: 'var(--ml-border-strong)',
+            color: 'var(--ml-text)',
+            boxShadow: 'var(--ml-shadow)',
+          }}
+        >
+          <span
+            className="mr-1.5 font-mono text-[11px] font-semibold"
+            style={{ color: 'var(--ml-accent)' }}
+          >
+            [{footnoteTip.label}]
+          </span>
+          <span>{footnoteTip.text}</span>
+        </div>
+      )}
     </div>
   )
 }

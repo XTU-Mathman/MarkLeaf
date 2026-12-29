@@ -48,6 +48,8 @@ const DEFAULT_SETTINGS: ReaderSettings = {
   width: 'standard',
   autoHideChrome: true,
   showFrontmatter: true,
+  focusMode: false,
+  cjkSpacing: true,
 }
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -151,6 +153,7 @@ interface AppState {
     name: string
     content: string
     webHandle?: FileSystemFileHandle | null
+    targetLine?: number | null
   }) => void
   newBlankDocument: () => void
   closeTab: (id: string) => void
@@ -190,14 +193,21 @@ export const useAppStore = create<AppState>((set, get) => {
     folderTruncated: false,
     toast: null,
 
-    openDocument: ({ path, name, content, webHandle }) => {
+    openDocument: ({ path, name, content, webHandle, targetLine = null }) => {
       const { tabs, recentFiles } = get()
       const eol = detectEol(content)
 
       if (path) {
         const existing = tabs.find((t) => t.path?.toLowerCase() === path.toLowerCase())
         if (existing) {
-          set({ activeTabId: existing.id })
+          set((state) => ({
+            activeTabId: existing.id,
+            tabs: targetLine
+              ? state.tabs.map((t) =>
+                  t.id === existing.id ? { ...t, mode: 'read', readTargetLine: targetLine } : t,
+                )
+              : state.tabs,
+          }))
           return
         }
       }
@@ -213,7 +223,7 @@ export const useAppStore = create<AppState>((set, get) => {
         webHandle: webHandle ?? null,
         mode: 'read',
         editTargetLine: null,
-        readTargetLine: null,
+        readTargetLine: targetLine,
         scrollTop: savedScroll,
         updatedAt: Date.now(),
       }

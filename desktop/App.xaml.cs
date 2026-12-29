@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using MarkLeaf.Services;
 
 namespace MarkLeaf;
 
@@ -18,6 +19,20 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            AppLogger.Error("DispatcherUnhandledException", args.Exception);
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            AppLogger.Error("AppDomain.UnhandledException", args.ExceptionObject as Exception);
+        };
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            AppLogger.Error("TaskScheduler.UnobservedTaskException", args.Exception);
+            args.SetObserved();
+        };
 
         var fileArgs = e.Args
             .Where(a => !string.IsNullOrWhiteSpace(a) && File.Exists(a))

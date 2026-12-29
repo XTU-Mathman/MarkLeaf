@@ -11,6 +11,8 @@ export interface ReaderSettings {
   width: WidthId
   autoHideChrome: boolean
   showFrontmatter: boolean
+  focusMode: boolean
+  cjkSpacing: boolean
 }
 
 export interface TabDoc {
@@ -71,6 +73,30 @@ export interface FolderScanResult {
   truncated: boolean
 }
 
+export interface FolderSearchLineMatch {
+  line: number
+  preview: string
+  matchStart: number
+  matchLength: number
+}
+
+export interface FolderSearchFileHit {
+  path: string
+  name: string
+  relativePath: string
+  matches: FolderSearchLineMatch[]
+}
+
+export interface FolderSearchResult {
+  rootPath: string
+  query: string
+  files: FolderSearchFileHit[]
+  totalMatches: number
+  truncated: boolean
+}
+
+export type SnapPreset = 'left' | 'right' | 'center' | 'maximize'
+
 export interface UpdateCheckResult {
   hasUpdate: boolean
   currentVersion: string
@@ -89,11 +115,15 @@ export interface DesktopBridge {
   openFileDialog: () => Promise<{ path: string; name: string; content: string } | null>
   openFolderDialog: () => Promise<FolderScanResult | null>
   listFolder: (path: string) => Promise<FolderScanResult | null>
+  searchFolder: (rootPath: string, query: string) => Promise<FolderSearchResult>
+  watchFolder: (rootPath: string) => Promise<void>
+  unwatchFolder: () => Promise<void>
   readFile: (path: string) => Promise<{ path: string; name: string; content: string } | null>
   saveFile: (path: string, content: string) => Promise<boolean>
   saveFileAs: (suggestedName: string, content: string) => Promise<{ path: string; name: string } | null>
   exportPdf: (suggestedName: string) => Promise<{ ok: boolean; path: string } | null>
   checkForUpdate: () => Promise<UpdateCheckResult>
+  openLogsFolder: () => Promise<void>
   getWindowsIntegrationStatus: () => Promise<WindowsIntegrationStatus>
   setWindowsIntegration: (opts: {
     fileAssociation?: boolean
@@ -103,9 +133,11 @@ export interface DesktopBridge {
   resolveLocalAsset: (docPath: string, relativeSrc: string) => Promise<string | null>
   windowAction: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
   windowDrag: () => Promise<void>
+  snapWindow: (preset: SnapPreset) => Promise<void>
   setTitleBarTheme: (isDark: boolean, bgHex: string) => Promise<void>
   watchFile: (path: string) => Promise<void>
   unwatchFile: (path: string) => Promise<void>
   onFileChanged: (cb: (payload: { path: string; content: string }) => void) => () => void
+  onFolderChanged: (cb: (scan: FolderScanResult) => void) => () => void
   onOpenFiles: (cb: (files: Array<{ path: string; name: string; content: string }>) => void) => () => void
 }

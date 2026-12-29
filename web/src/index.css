@@ -480,6 +480,48 @@ body,
   animation: mlAnchorFlash 1.15s ease-out;
 }
 
+/* Inline highlighter <mark> styling */
+.ml-prose mark:not(.ml-search-hit) {
+  background: var(--ml-mark);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0.04em 0.18em;
+}
+
+/* Optical CJK / Latin visual spacing without inserting copyable characters */
+.ml-cjk-gap {
+  display: inline-block;
+  width: 0.18em;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Focus Mode: softly dim surrounding blocks to spotlight the active paragraph */
+.ml-focus-mode .ml-prose > * {
+  opacity: 0.34;
+  transition: opacity 0.22s ease;
+}
+
+.ml-focus-mode .ml-prose > *:hover,
+.ml-focus-mode .ml-prose > *.is-focus-block {
+  opacity: 1;
+}
+
+/* Footnotes section & hover preview */
+.ml-prose .footnotes {
+  margin-top: 2.6em;
+  padding-top: 1.2em;
+  border-top: 1px solid var(--ml-border);
+  font-size: 0.88em;
+  color: var(--ml-text-secondary);
+}
+
+.ml-prose sup a[data-footnote-ref] {
+  padding: 0 2px;
+  text-decoration: none;
+  font-weight: 600;
+}
+
 /* Inline code */
 .ml-prose :not(pre) > code {
   font-family: var(--ml-font-mono);

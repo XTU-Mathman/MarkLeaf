@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.2.0)'
+        description: 'Release tag name (e.g. v0.4.0)'
         required: true
         type: string
 
@@ -26,8 +26,10 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart('v', 'V')
           "tag=$tag" >> $env:GITHUB_OUTPUT
-          Write-Host "Building release for tag: $tag"
+          "ver=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Building release for tag: $tag (version: $ver)"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -48,9 +50,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
-      - name: Restore desktop dependencies
-        working-directory: desktop
-        run: dotnet restore
+      - name: Run desktop C# xUnit tests
+        working-directory: desktop.Tests
+        run: dotnet test -c Release
 
       - name: Publish portable build (framework-dependent)
         working-directory: desktop
@@ -73,21 +75,37 @@ jobs:
           -p:DebugSymbols=false
           -o "${{ runner.temp }}/staging-standalone/MarkLeaf"
 
-      - name: Package release archives
+      - name: Package portable archives and Inno Setup installer
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
-          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}/artifacts" | Out-Null
+          $ver = "${{ steps.meta.outputs.ver }}"
+          $artifactsDir = "${{ runner.temp }}\artifacts"
+          New-Item -ItemType Directory -Force -Path $artifactsDir | Out-Null
 
           foreach ($variant in @(
-            @{ Dir = "${{ runner.temp }}/staging-portable/MarkLeaf"; Zip = "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-portable.zip" },
-            @{ Dir = "${{ runner.temp }}/staging-standalone/MarkLeaf"; Zip = "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-standalone.zip" }
+            @{ Dir = "${{ runner.temp }}\staging-portable\MarkLeaf"; Zip = "$artifactsDir\MarkLeaf-$tag-win-x64-portable.zip" },
+            @{ Dir = "${{ runner.temp }}\staging-standalone\MarkLeaf"; Zip = "$artifactsDir\MarkLeaf-$tag-win-x64-standalone.zip" }
           )) {
             Get-ChildItem -Path $variant.Dir -Recurse -Include "*.pdb","*.xml" | Remove-Item -Force
             Copy-Item -Path "LICENSE","README.md" -Destination $variant.Dir -Force
             Compress-Archive -Path $variant.Dir -DestinationPath $variant.Zip -Force
-            Get-Item $variant.Zip | Select-Object Name, Length
           }
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command iscc -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found on runner."
+          }
+
+          $standaloneDir = "${{ runner.temp }}\staging-standalone\MarkLeaf"
+          & $iscc "/DAppVersion=$ver" "/DSourceDir=$standaloneDir" "/DOutputDir=$artifactsDir" "packaging\inno\MarkLeaf.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-ChildItem $artifactsDir | Select-Object Name, Length
 
       - name: Extract release notes from CHANGELOG
         shell: pwsh
@@ -112,16 +130,18 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
-          $zips = @(
-            "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-portable.zip",
-            "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-standalone.zip"
+          $ver = "${{ steps.meta.outputs.ver }}"
+          $assets = @(
+            "${{ runner.temp }}/artifacts/MarkLeaf-v$ver-win-x64-setup.exe",
+            "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-standalone.zip",
+            "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-portable.zip"
           )
           $exists = $true
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) { $exists = $false }
 
           if ($exists) {
-            gh release upload $tag @zips --clobber
+            gh release upload $tag @assets --clobber
           } else {
-            gh release create $tag @zips --title "MarkLeaf $tag" --notes-file "${{ runner.temp }}/release-notes.md"
+            gh release create $tag @assets --title "MarkLeaf $tag" --notes-file "${{ runner.temp }}/release-notes.md"
           }

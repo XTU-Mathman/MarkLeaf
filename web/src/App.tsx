@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { desktopBridge } from './core/bridge'
-import { toggleTaskAtLine } from './core/markdownUtils'
+import { toggleHighlightAroundLine, toggleTaskAtLine } from './core/markdownUtils'
 import { useCompiledMarkdown } from './core/useCompiledMarkdown'
 import { THEME_META, FONT_OPTIONS, WIDTH_OPTIONS, useAppStore } from './stores/appStore'
 import { TitleBar } from './components/TitleBar'
@@ -8,6 +8,7 @@ import { ReaderView } from './components/ReaderView'
 import { EditorView } from './components/EditorView'
 import { TocDrawer } from './components/TocDrawer'
 import { FolderDrawer } from './components/FolderDrawer'
+import { FolderSearchModal } from './components/FolderSearchModal'
 import { SearchBar } from './components/SearchBar'
 import { SettingsPopover } from './components/SettingsPopover'
 import { CommandPalette } from './components/CommandPalette'
@@ -61,6 +62,7 @@ export default function App() {
   const [searchMatchCount, setSearchMatchCount] = useState(0)
   const [searchActiveIndex, setSearchActiveIndex] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [folderSearchOpen, setFolderSearchOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [lightbox, setLightbox] = useState<LightboxContent | null>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
@@ -75,6 +77,7 @@ export default function App() {
     }
     if (params.get('toc') === '1') setLeftPanel('toc')
     if (params.get('palette') === '1') setPaletteOpen(true)
+    if (params.get('focus') === '1') updateSettings({ focusMode: true })
     if (params.get('mode') === 'edit') setMode(activeTab.id, 'edit', 18)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -83,17 +86,22 @@ export default function App() {
   useEffect(() => {
     if (!desktopBridge) return
     const timer = window.setTimeout(() => {
-      void desktopBridge?.checkForUpdate().then((res) => {
-        if (res?.hasUpdate) setUpdateInfo(res)
-      }).catch(() => {
-        // ignore quietly
-      })
+      void desktopBridge
+        ?.checkForUpdate()
+        .then((res) => {
+          if (res?.hasUpdate) setUpdateInfo(res)
+        })
+        .catch(() => {
+          // ignore quietly
+        })
     }, 3000)
     return () => window.clearTimeout(timer)
   }, [])
 
   // Compile active markdown (small docs sync; large docs off-main-thread via Web Worker)
-  const { compiled, isCompiling } = useCompiledMarkdown(activeTab.content)
+  const { compiled, isCompiling } = useCompiledMarkdown(activeTab.content, {
+    cjkSpacing: settings.cjkSpacing,
+  })
 
   // Apply theme & typography CSS variables on root
   useEffect(() => {
@@ -110,11 +118,14 @@ export default function App() {
     }
   }, [settings])
 
-  // Watch active local file on desktop host for hot reload
+  // Subscribe to desktop file/folder/open events
   useEffect(() => {
     if (!desktopBridge) return
     const offChange = desktopBridge.onFileChanged(({ path, content }) => {
       applyExternalChange(path, content)
+    })
+    const offFolder = desktopBridge.onFolderChanged((scan) => {
+      setFolderScan(scan)
     })
     const offOpen = desktopBridge.onOpenFiles((files) => {
       for (const f of files) {
@@ -123,10 +134,12 @@ export default function App() {
     })
     return () => {
       offChange()
+      offFolder()
       offOpen()
     }
-  }, [applyExternalChange, openDocument])
+  }, [applyExternalChange, openDocument, setFolderScan])
 
+  // Watch active local file for hot reload
   useEffect(() => {
     if (!desktopBridge || !activeTab.path) return
     void desktopBridge.watchFile(activeTab.path)
@@ -136,6 +149,15 @@ export default function App() {
       }
     }
   }, [activeTab.path])
+
+  // Auto-watch opened folder so sidebar refreshes on external file add/remove/rename
+  useEffect(() => {
+    if (!desktopBridge || !folderRootPath) return
+    void desktopBridge.watchFolder(folderRootPath)
+    return () => {
+      void desktopBridge?.unwatchFolder()
+    }
+  }, [folderRootPath])
 
   const handleOpenFile = useCallback(async () => {
     if (desktopBridge) {
@@ -184,19 +206,26 @@ export default function App() {
       return
     }
     setLeftPanel('folder')
-    // Auto-populate current document's parent folder on first open if none loaded yet
     if (desktopBridge && !folderRootPath && activeTab.path) {
       const scan = await desktopBridge.listFolder(activeTab.path)
       if (scan) setFolderScan(scan)
     }
   }, [activeTab.path, folderRootPath, leftPanel, setFolderScan, setLeftPanel])
 
+  const handleOpenFolderSearch = useCallback(async () => {
+    if (desktopBridge && !folderRootPath && activeTab.path) {
+      const scan = await desktopBridge.listFolder(activeTab.path)
+      if (scan) setFolderScan(scan)
+    }
+    setFolderSearchOpen(true)
+  }, [activeTab.path, folderRootPath, setFolderScan])
+
   const handleOpenLocalPath = useCallback(
-    async (filePath: string) => {
+    async (filePath: string, targetLine: number | null = null) => {
       if (!desktopBridge) return
       const res = await desktopBridge.readFile(filePath)
       if (res) {
-        openDocument({ path: res.path, name: res.name, content: res.content })
+        openDocument({ path: res.path, name: res.name, content: res.content, targetLine })
       } else {
         showToast('无法读取该文件', 'warn')
       }
@@ -301,16 +330,32 @@ export default function App() {
       if (next === null || next === current.content) return
 
       updateContent(current.id, next)
-
-      // Persist immediately when reading a clean saved desktop file
       if (desktopBridge && current.path && current.content === current.savedContent) {
         const ok = await desktopBridge.saveFile(current.path, next)
-        if (ok) {
-          markSaved(current.id, next)
-        }
+        if (ok) markSaved(current.id, next)
       }
     },
     [activeTabId, markSaved, updateContent],
+  )
+
+  const handleToggleHighlight = useCallback(
+    async (line: number, selectedText: string) => {
+      const current = useAppStore.getState().tabs.find((t) => t.id === activeTabId)
+      if (!current) return
+      const res = toggleHighlightAroundLine(current.content, line, selectedText)
+      if (!res) {
+        showToast('跨格式/复杂语法选区暂不支持直接高亮，可双击进入编辑', 'info')
+        return
+      }
+
+      updateContent(current.id, res.content)
+      if (desktopBridge && current.path && current.content === current.savedContent) {
+        const ok = await desktopBridge.saveFile(current.path, res.content)
+        if (ok) markSaved(current.id, res.content)
+      }
+      showToast(res.action === 'added' ? '已添加荧光笔高亮' : '已取消高亮', 'success')
+    },
+    [activeTabId, markSaved, showToast, updateContent],
   )
 
   const handleCloseTab = useCallback(
@@ -400,9 +445,21 @@ export default function App() {
         void handleExportPdf()
         return
       }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'f') {
+        e.preventDefault()
+        void handleOpenFolderSearch()
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'e') {
         e.preventDefault()
         void handleToggleFolderPanel()
+        return
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && key === 'f') {
+        e.preventDefault()
+        const next = !useAppStore.getState().settings.focusMode
+        updateSettings({ focusMode: next })
+        showToast(next ? '已开启专注段落模式' : '已关闭专注段落模式', 'info')
         return
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (key === 'k' || key === 'p')) {
@@ -420,7 +477,7 @@ export default function App() {
         void handleSave()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && key === 'f') {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && key === 'f') {
         e.preventDefault()
         setSearchOpen(true)
         return
@@ -452,11 +509,14 @@ export default function App() {
     handleCloseTab,
     handleExportPdf,
     handleOpenFile,
+    handleOpenFolderSearch,
     handleSave,
     handleToggleFolderPanel,
     handleToggleMode,
     setSearchOpen,
+    showToast,
     toggleLeftPanel,
+    updateSettings,
   ])
 
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
@@ -550,6 +610,15 @@ export default function App() {
         onClose={() => setLeftPanel('none')}
       />
 
+      <FolderSearchModal
+        open={folderSearchOpen}
+        rootPath={folderRootPath}
+        rootName={folderRootName}
+        onPickFolder={() => void handleOpenFolder()}
+        onSelectMatch={(filePath, line) => void handleOpenLocalPath(filePath, line)}
+        onClose={() => setFolderSearchOpen(false)}
+      />
+
       <SearchBar
         open={searchOpen && activeTab.mode === 'read'}
         query={searchQuery}
@@ -582,6 +651,7 @@ export default function App() {
         onClose={() => setPaletteOpen(false)}
         onOpenFile={() => void handleOpenFile()}
         onOpenFolder={() => void handleOpenFolder()}
+        onOpenFolderSearch={() => void handleOpenFolderSearch()}
         onOpenRecent={(file) => void handleOpenRecent(file)}
         onToggleMode={handleToggleMode}
         onExportPdf={() => void handleExportPdf()}
@@ -594,6 +664,7 @@ export default function App() {
             tab={activeTab}
             hast={compiled.hast}
             toc={compiled.toc}
+            footnotes={compiled.footnotes}
             leftPanelOpen={leftPanelOpen}
             isCompiling={isCompiling}
             frontmatter={compiled.frontmatter}
@@ -610,6 +681,7 @@ export default function App() {
             onQuietChange={setIsQuiet}
             onDoubleClickEdit={(line) => setMode(activeTab.id, 'edit', line)}
             onToggleTask={(line, checked) => void handleToggleTask(line, checked)}
+            onToggleHighlight={(line, text) => void handleToggleHighlight(line, text)}
             onOpenRelativeMd={(href) => void handleOpenRelativeMd(href)}
             onZoom={setLightbox}
             scrollContainerRef={scrollContainerRef}

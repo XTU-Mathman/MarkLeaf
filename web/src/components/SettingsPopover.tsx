@@ -235,6 +235,24 @@ export function SettingsPopover({
         style={{ borderColor: 'var(--ml-border)', color: 'var(--ml-text-secondary)' }}
       >
         <label className="flex cursor-pointer items-center justify-between">
+          <span>专注段落模式 (Alt+F)</span>
+          <input
+            type="checkbox"
+            checked={settings.focusMode}
+            onChange={(e) => updateSettings({ focusMode: e.target.checked })}
+            className="h-3.5 w-3.5 accent-[var(--ml-accent)]"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between">
+          <span>中英文视觉留白（不改源文件）</span>
+          <input
+            type="checkbox"
+            checked={settings.cjkSpacing}
+            onChange={(e) => updateSettings({ cjkSpacing: e.target.checked })}
+            className="h-3.5 w-3.5 accent-[var(--ml-accent)]"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between">
           <span>阅读时自动淡出顶栏</span>
           <input
             type="checkbox"
@@ -286,6 +304,14 @@ export function SettingsPopover({
               className="h-3.5 w-3.5 accent-[var(--ml-accent)]"
             />
           </label>
+          <button
+            type="button"
+            onClick={() => void desktopBridge?.openLogsFolder()}
+            className="mt-1 w-full rounded-lg border py-1.5 text-center text-[11.5px] transition-colors hover:bg-[var(--ml-bg-hover)]"
+            style={{ borderColor: 'var(--ml-border)', color: 'var(--ml-text-muted)' }}
+          >
+            打开本地诊断日志目录
+          </button>
         </div>
       )}
     </div>

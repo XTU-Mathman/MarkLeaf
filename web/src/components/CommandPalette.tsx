@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Clock,
+  Eye,
   FileDown,
   FilePlus2,
   FolderOpen,
+  FolderSearch,
   FolderTree,
   Hash,
   ListTree,
@@ -35,6 +37,7 @@ export function CommandPalette({
   onClose,
   onOpenFile,
   onOpenFolder,
+  onOpenFolderSearch,
   onOpenRecent,
   onToggleMode,
   onExportPdf,
@@ -46,6 +49,7 @@ export function CommandPalette({
   onClose: () => void
   onOpenFile: () => void
   onOpenFolder: () => void
+  onOpenFolderSearch: () => void
   onOpenRecent: (file: RecentFile) => void
   onToggleMode: () => void
   onExportPdf: () => void
@@ -180,6 +184,30 @@ export function CommandPalette({
         },
       },
       {
+        id: 'act:folder-search',
+        group: '常用操作',
+        label: '在文件夹中全文搜索',
+        shortcut: 'Ctrl+Shift+F',
+        icon: <FolderSearch size={14} />,
+        keywords: 'folder search grep 跨文件 全文 搜索',
+        onRun: () => {
+          onClose()
+          onOpenFolderSearch()
+        },
+      },
+      {
+        id: 'act:focus-mode',
+        group: '常用操作',
+        label: settings.focusMode ? '关闭专注段落模式' : '开启专注段落模式',
+        shortcut: 'Alt+F',
+        icon: <Eye size={14} />,
+        keywords: 'focus mode paragraph 专注 段落',
+        onRun: () => {
+          updateSettings({ focusMode: !settings.focusMode })
+          onClose()
+        },
+      },
+      {
         id: 'act:search',
         group: '常用操作',
         label: '页内查找',
@@ -268,11 +296,13 @@ export function CommandPalette({
     onJumpHeading,
     onOpenFile,
     onOpenFolder,
+    onOpenFolderSearch,
     onOpenRecent,
     onToggleMode,
     recentFiles,
     setSearchOpen,
     setSettingsOpen,
+    settings.focusMode,
     settings.theme,
     toc,
     tocOpen,

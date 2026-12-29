@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private readonly string[] _startupFiles;
     private readonly WindowStateStore _windowState = new();
     private readonly FileWatcherService _watcherService;
+    private readonly FolderWatcherService _folderWatcherService;
     private readonly Dictionary<string, string> _mappedAssetDirs = new(StringComparer.OrdinalIgnoreCase);
     private bool _webReady;
 
@@ -49,6 +50,8 @@ public partial class MainWindow : Window
         _startupFiles = startupFiles;
         _watcherService = new FileWatcherService((path, content) =>
             EmitEvent("fileChanged", new { path, content }));
+        _folderWatcherService = new FolderWatcherService(scan =>
+            EmitEvent("folderChanged", scan));
 
         _windowState.Restore(this);
 
@@ -127,6 +130,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            AppLogger.Error("WebView2 initialization failed", ex);
             MessageBox.Show(
                 $"初始化 WebView2 失败：{ex.Message}",
                 "MarkLeaf 启动错误",
@@ -163,17 +167,22 @@ public partial class MainWindow : Window
                 "openFileDialog" => HandleOpenFileDialog(),
                 "openFolderDialog" => FolderScanner.PickAndScan(this),
                 "listFolder" => HandleListFolder(args),
+                "searchFolder" => await HandleSearchFolderAsync(args),
+                "watchFolder" => HandleWatchFolder(args),
+                "unwatchFolder" => HandleUnwatchFolder(),
                 "readFile" => HandleReadFile(args),
                 "saveFile" => HandleSaveFile(args),
                 "saveFileAs" => HandleSaveFileAs(args),
                 "exportPdf" => await HandleExportPdfAsync(args),
                 "checkForUpdate" => await UpdateChecker.CheckAsync(),
+                "openLogsFolder" => HandleOpenLogsFolder(),
                 "getWindowsIntegrationStatus" => WindowsIntegration.GetStatus(),
                 "setWindowsIntegration" => HandleSetWindowsIntegration(args),
                 "openExternal" => HandleOpenExternal(args),
                 "resolveLocalAsset" => HandleResolveLocalAsset(args),
                 "windowAction" => HandleWindowAction(args),
                 "windowDrag" => HandleWindowDrag(),
+                "snapWindow" => HandleSnapWindow(args),
                 "setTitleBarTheme" => HandleSetTitleBarTheme(args),
                 "watchFile" => HandleWatchFile(args),
                 "unwatchFile" => HandleUnwatchFile(args),
@@ -184,6 +193,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            AppLogger.Error($"RPC error in method", ex);
             SendRpcResponse(id, null, ex.Message);
         }
     }
@@ -254,6 +264,37 @@ public partial class MainWindow : Window
     {
         var path = args.GetProperty("path").GetString();
         return string.IsNullOrWhiteSpace(path) ? null : FolderScanner.Scan(path);
+    }
+
+    private static Task<object?> HandleSearchFolderAsync(JsonElement args)
+    {
+        var rootPath = args.GetProperty("rootPath").GetString() ?? "";
+        var query = args.GetProperty("query").GetString() ?? "";
+        return Task.Run<object?>(() => FolderSearcher.Search(rootPath, query));
+    }
+
+    private object? HandleWatchFolder(JsonElement args)
+    {
+        var rootPath = args.GetProperty("rootPath").GetString();
+        _folderWatcherService.Watch(rootPath);
+        return null;
+    }
+
+    private object? HandleUnwatchFolder()
+    {
+        _folderWatcherService.Stop();
+        return null;
+    }
+
+    private static object? HandleOpenLogsFolder()
+    {
+        Directory.CreateDirectory(AppLogger.LogsDir);
+        AppLogger.Info("Opened diagnostic logs folder from UI.");
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppLogger.LogsDir}\"")
+        {
+            UseShellExecute = true,
+        });
+        return null;
     }
 
     private static object? HandleReadFile(JsonElement args)
@@ -423,6 +464,13 @@ public partial class MainWindow : Window
         return null;
     }
 
+    private object? HandleSnapWindow(JsonElement args)
+    {
+        var preset = args.GetProperty("preset").GetString() ?? "maximize";
+        Dispatcher.Invoke(() => WindowSnapHelper.ApplyPreset(this, preset));
+        return null;
+    }
+
     private object? HandleSetTitleBarTheme(JsonElement args)
     {
         var isDark = args.TryGetProperty("isDark", out var d) && d.GetBoolean();
@@ -480,6 +528,7 @@ public partial class MainWindow : Window
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _watcherService.Dispose();
+        _folderWatcherService.Dispose();
         _windowState.Save(this);
     }
 }
