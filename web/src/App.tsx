@@ -1,0 +1,453 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { desktopBridge } from './core/bridge'
+import { compileMarkdown } from './core/markdown'
+import { THEME_META, FONT_OPTIONS, WIDTH_OPTIONS, useAppStore } from './stores/appStore'
+import { TitleBar } from './components/TitleBar'
+import { ReaderView } from './components/ReaderView'
+import { EditorView } from './components/EditorView'
+import { TocDrawer } from './components/TocDrawer'
+import { SearchBar } from './components/SearchBar'
+import { SettingsPopover } from './components/SettingsPopover'
+import { Lightbox, type LightboxContent } from './components/Lightbox'
+
+function isSupportedMarkdownFile(name: string): boolean {
+  return /\.(md|markdown|mdown|mkd|txt)$/i.test(name)
+}
+
+export default function App() {
+  const tabs = useAppStore((s) => s.tabs)
+  const activeTabId = useAppStore((s) => s.activeTabId)
+  const settings = useAppStore((s) => s.settings)
+  const tocOpen = useAppStore((s) => s.tocOpen)
+  const searchOpen = useAppStore((s) => s.searchOpen)
+  const settingsOpen = useAppStore((s) => s.settingsOpen)
+  const toast = useAppStore((s) => s.toast)
+
+  const openDocument = useAppStore((s) => s.openDocument)
+  const closeTab = useAppStore((s) => s.closeTab)
+  const updateContent = useAppStore((s) => s.updateContent)
+  const markSaved = useAppStore((s) => s.markSaved)
+  const applyExternalChange = useAppStore((s) => s.applyExternalChange)
+  const setMode = useAppStore((s) => s.setMode)
+  const setTocOpen = useAppStore((s) => s.setTocOpen)
+  const setSearchOpen = useAppStore((s) => s.setSearchOpen)
+  const setSettingsOpen = useAppStore((s) => s.setSettingsOpen)
+  const showToast = useAppStore((s) => s.showToast)
+
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
+    [tabs, activeTabId],
+  )
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const [progress, setProgress] = useState(0)
+  const [isQuiet, setIsQuiet] = useState(false)
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchMatchCount, setSearchMatchCount] = useState(0)
+  const [searchActiveIndex, setSearchActiveIndex] = useState(0)
+  const [dragOver, setDragOver] = useState(false)
+  const [lightbox, setLightbox] = useState<LightboxContent | null>(null)
+
+  // Compile active markdown only when content changes
+  const compiled = useMemo(
+    () => compileMarkdown(activeTab.content),
+    [activeTab.content],
+  )
+
+  // Apply theme & typography CSS variables on root
+  useEffect(() => {
+    const root = document.documentElement
+    root.setAttribute('data-theme', settings.theme)
+    root.style.setProperty('--ml-read-font', FONT_OPTIONS[settings.font].css)
+    root.style.setProperty('--ml-read-size', `${settings.fontSize}px`)
+    root.style.setProperty('--ml-read-line-height', String(settings.lineHeight))
+    root.style.setProperty('--ml-read-width', WIDTH_OPTIONS[settings.width].css)
+
+    const meta = THEME_META[settings.theme]
+    if (desktopBridge) {
+      void desktopBridge.setTitleBarTheme(meta.isDark, meta.bg)
+    }
+  }, [settings])
+
+  // Watch active local file on desktop host for hot reload
+  useEffect(() => {
+    if (!desktopBridge) return
+    const offChange = desktopBridge.onFileChanged(({ path, content }) => {
+      applyExternalChange(path, content)
+    })
+    const offOpen = desktopBridge.onOpenFiles((files) => {
+      for (const f of files) {
+        openDocument({ path: f.path, name: f.name, content: f.content })
+      }
+    })
+    return () => {
+      offChange()
+      offOpen()
+    }
+  }, [applyExternalChange, openDocument])
+
+  useEffect(() => {
+    if (!desktopBridge || !activeTab.path) return
+    void desktopBridge.watchFile(activeTab.path)
+    return () => {
+      if (activeTab.path) {
+        void desktopBridge?.unwatchFile(activeTab.path)
+      }
+    }
+  }, [activeTab.path])
+
+  // Open file dialog (desktop native or browser input fallback)
+  const handleOpenFile = useCallback(async () => {
+    if (desktopBridge) {
+      const res = await desktopBridge.openFileDialog()
+      if (res) {
+        openDocument({ path: res.path, name: res.name, content: res.content })
+      }
+      return
+    }
+    fileInputRef.current?.click()
+  }, [openDocument])
+
+  const handleSave = useCallback(async () => {
+    const current = useAppStore.getState().tabs.find((t) => t.id === activeTabId)
+    if (!current) return
+
+    // Preserve original line endings
+    const normalized =
+      current.eol === '\r\n'
+        ? current.content.replace(/\r?\n/g, '\r\n')
+        : current.content.replace(/\r\n/g, '\n')
+
+    if (desktopBridge) {
+      if (current.path) {
+        const ok = await desktopBridge.saveFile(current.path, normalized)
+        if (ok) {
+          markSaved(current.id, current.content)
+          showToast('已保存', 'success')
+        }
+      } else {
+        const saved = await desktopBridge.saveFileAs(`${current.title}.md`, normalized)
+        if (saved) {
+          markSaved(current.id, current.content, saved.path, saved.name)
+          showToast(`已保存至 ${saved.name}`, 'success')
+        }
+      }
+      return
+    }
+
+    // Browser fallback: download as .md file
+    if (current.webHandle && 'createWritable' in current.webHandle) {
+      try {
+        const writable = await current.webHandle.createWritable()
+        await writable.write(normalized)
+        await writable.close()
+        markSaved(current.id, current.content)
+        showToast('已保存', 'success')
+        return
+      } catch {
+        // fall through to download
+      }
+    }
+    const blob = new Blob([normalized], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${current.title}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+    markSaved(current.id, current.content)
+    showToast('已导出保存为本地文件', 'success')
+  }, [activeTabId, markSaved, showToast])
+
+  const handleCloseTab = useCallback(
+    (id: string) => {
+      const target = useAppStore.getState().tabs.find((t) => t.id === id)
+      if (!target) return
+      const isDirty = target.content !== target.savedContent
+      if (isDirty) {
+        const ok = window.confirm(`「${target.title}」还有未保存的修改，确定关闭吗？`)
+        if (!ok) return
+      }
+      closeTab(id)
+    },
+    [closeTab],
+  )
+
+  const handleToggleMode = useCallback(() => {
+    if (activeTab.mode === 'read') {
+      // Pick the first visible block line in viewport when entering edit
+      const container = scrollContainerRef.current
+      let targetLine: number | null = null
+      if (container) {
+        const top = container.getBoundingClientRect().top + 96
+        const blocks = container.querySelectorAll<HTMLElement>('[data-line]')
+        for (const block of blocks) {
+          if (block.getBoundingClientRect().bottom >= top) {
+            const parsed = Number(block.dataset.line)
+            if (Number.isFinite(parsed)) {
+              targetLine = parsed
+              break
+            }
+          }
+        }
+      }
+      setMode(activeTab.id, 'edit', targetLine)
+    } else {
+      setMode(activeTab.id, 'read')
+    }
+  }, [activeTab.id, activeTab.mode, setMode])
+
+  const handleOpenRelativeMd = useCallback(
+    async (relativeHref: string) => {
+      if (!desktopBridge || !activeTab.path) {
+        showToast('本地相对链接需在桌面版中打开', 'info')
+        return
+      }
+      const cleanHref = relativeHref.split('#')[0]
+      const sep = activeTab.path.includes('\\') ? '\\' : '/'
+      const baseDir = activeTab.path.slice(0, activeTab.path.lastIndexOf(sep))
+      const combined = `${baseDir}${sep}${cleanHref.replace(/\//g, sep)}`
+      const file = await desktopBridge.readFile(combined)
+      if (file) {
+        openDocument({ path: file.path, name: file.name, content: file.content })
+      } else {
+        showToast(`未找到文件：${cleanHref}`, 'warn')
+      }
+    },
+    [activeTab.path, openDocument, showToast],
+  )
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.closest('.cm-editor') != null
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        void handleOpenFile()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void handleSave()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        setSearchOpen(true)
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+        e.preventDefault()
+        setTocOpen(!tocOpen)
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+        e.preventDefault()
+        handleToggleMode()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+        e.preventDefault()
+        handleCloseTab(activeTabId)
+        return
+      }
+      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault()
+        handleToggleMode()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    activeTabId,
+    handleCloseTab,
+    handleOpenFile,
+    handleSave,
+    handleToggleMode,
+    setSearchOpen,
+    setTocOpen,
+    tocOpen,
+  ])
+
+  // Drag & drop support (works in both WebView2 and browser)
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDragOver(false)
+    const files = Array.from(e.dataTransfer.files)
+    for (const file of files) {
+      if (!isSupportedMarkdownFile(file.name)) continue
+      const content = await file.text()
+      const filePath = (file as File & { path?: string }).path ?? null
+      openDocument({ path: filePath, name: file.name, content })
+    }
+  }
+
+  const handleBrowserFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    for (const file of files) {
+      const content = await file.text()
+      openDocument({ path: null, name: file.name, content })
+    }
+    e.target.value = ''
+  }
+
+  return (
+    <div
+      className="relative h-full w-full overflow-hidden"
+      style={{ background: 'var(--ml-bg)' }}
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false)
+      }}
+      onDrop={handleDrop}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".md,.markdown,.mdown,.mkd,.txt,text/markdown,text/plain"
+        multiple
+        className="hidden"
+        onChange={handleBrowserFileChange}
+      />
+
+      {/* Reading progress hairline */}
+      {activeTab.mode === 'read' && (
+        <div
+          className="fixed left-0 top-[43px] z-50 h-[2px] transition-[width] duration-100"
+          style={{
+            width: `${progress * 100}%`,
+            background: 'var(--ml-accent)',
+            opacity: progress > 0.01 ? 0.72 : 0,
+          }}
+        />
+      )}
+
+      <TitleBar
+        isQuiet={isQuiet}
+        hasToc={compiled.toc.length > 0}
+        onOpenFile={() => void handleOpenFile()}
+        onCloseTab={handleCloseTab}
+        onToggleMode={handleToggleMode}
+      />
+
+      <TocDrawer
+        open={tocOpen && activeTab.mode === 'read'}
+        items={compiled.toc}
+        activeId={activeHeadingId}
+        onClose={() => setTocOpen(false)}
+        onSelect={(id) => {
+          document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }}
+      />
+
+      <SearchBar
+        open={searchOpen && activeTab.mode === 'read'}
+        query={searchQuery}
+        matchCount={searchMatchCount}
+        activeIndex={searchActiveIndex}
+        onChange={(q) => {
+          setSearchQuery(q)
+          setSearchActiveIndex(0)
+        }}
+        onPrev={() =>
+          setSearchActiveIndex((i) =>
+            searchMatchCount > 0 ? (i - 1 + searchMatchCount) % searchMatchCount : 0,
+          )
+        }
+        onNext={() =>
+          setSearchActiveIndex((i) => (searchMatchCount > 0 ? (i + 1) % searchMatchCount : 0))
+        }
+        onClose={() => {
+          setSearchOpen(false)
+          setSearchQuery('')
+        }}
+      />
+
+      <SettingsPopover open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      <main className="h-full w-full">
+        {activeTab.mode === 'read' ? (
+          <ReaderView
+            tab={activeTab}
+            hast={compiled.hast}
+            toc={compiled.toc}
+            frontmatter={compiled.frontmatter}
+            readingMinutes={compiled.readingMinutes}
+            charCount={compiled.charCount}
+            searchQuery={searchQuery}
+            searchActiveIndex={searchActiveIndex}
+            onSearchMatchesChange={(count) => {
+              setSearchMatchCount(count)
+              setSearchActiveIndex((prev) => (count === 0 ? 0 : Math.min(prev, count - 1)))
+            }}
+            onActiveHeadingChange={setActiveHeadingId}
+            onProgressChange={setProgress}
+            onQuietChange={setIsQuiet}
+            onDoubleClickEdit={(line) => setMode(activeTab.id, 'edit', line)}
+            onOpenRelativeMd={(href) => void handleOpenRelativeMd(href)}
+            onZoom={setLightbox}
+            scrollContainerRef={scrollContainerRef}
+          />
+        ) : (
+          <EditorView
+            tab={activeTab}
+            onChange={(content) => updateContent(activeTab.id, content)}
+            onSave={() => void handleSave()}
+            onExitToRead={() => setMode(activeTab.id, 'read')}
+          />
+        )}
+      </main>
+
+      {/* Drag & drop overlay */}
+      {dragOver && (
+        <div
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm"
+          style={{
+            background: 'color-mix(in srgb, var(--ml-bg) 78%, transparent)',
+            border: '2px dashed var(--ml-accent)',
+          }}
+        >
+          <div
+            className="rounded-2xl border px-8 py-5 text-base font-medium shadow-lg"
+            style={{
+              background: 'var(--ml-bg-elevated)',
+              borderColor: 'var(--ml-border)',
+              color: 'var(--ml-text-heading)',
+            }}
+          >
+            松开以打开 Markdown 文档
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Toast */}
+      {toast && (
+        <div
+          className="ml-animate-in pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border px-4 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl"
+          style={{
+            background: 'var(--ml-bg-surface)',
+            borderColor:
+              toast.tone === 'warn' ? 'var(--ml-accent)' : 'var(--ml-border-strong)',
+            color: toast.tone === 'warn' ? 'var(--ml-accent)' : 'var(--ml-text-heading)',
+            boxShadow: 'var(--ml-shadow)',
+          }}
+        >
+          {toast.message}
+        </div>
+      )}
+
+      <Lightbox content={lightbox} onClose={() => setLightbox(null)} />
+    </div>
+  )
+}
