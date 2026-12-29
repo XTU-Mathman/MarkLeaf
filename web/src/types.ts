@@ -54,12 +54,24 @@ export interface RecentFile {
   lastOpened: number
 }
 
+export interface WindowsIntegrationStatus {
+  fileAssociation: boolean
+  contextMenu: boolean
+  exePath: string
+}
+
 export interface DesktopBridge {
   isDesktop: true
   openFileDialog: () => Promise<{ path: string; name: string; content: string } | null>
   readFile: (path: string) => Promise<{ path: string; name: string; content: string } | null>
   saveFile: (path: string, content: string) => Promise<boolean>
   saveFileAs: (suggestedName: string, content: string) => Promise<{ path: string; name: string } | null>
+  exportPdf: (suggestedName: string) => Promise<{ ok: boolean; path: string } | null>
+  getWindowsIntegrationStatus: () => Promise<WindowsIntegrationStatus>
+  setWindowsIntegration: (opts: {
+    fileAssociation?: boolean
+    contextMenu?: boolean
+  }) => Promise<WindowsIntegrationStatus>
   openExternal: (url: string) => Promise<void>
   resolveLocalAsset: (docPath: string, relativeSrc: string) => Promise<string | null>
   windowAction: (action: 'minimize' | 'maximize' | 'close') => Promise<void>

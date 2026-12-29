@@ -8,7 +8,9 @@ import { EditorView } from './components/EditorView'
 import { TocDrawer } from './components/TocDrawer'
 import { SearchBar } from './components/SearchBar'
 import { SettingsPopover } from './components/SettingsPopover'
+import { CommandPalette } from './components/CommandPalette'
 import { Lightbox, type LightboxContent } from './components/Lightbox'
+import type { RecentFile, ThemeId } from './types'
 
 function isSupportedMarkdownFile(name: string): boolean {
   return /\.(md|markdown|mdown|mkd|txt)$/i.test(name)
@@ -32,6 +34,7 @@ export default function App() {
   const setTocOpen = useAppStore((s) => s.setTocOpen)
   const setSearchOpen = useAppStore((s) => s.setSearchOpen)
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen)
+  const updateSettings = useAppStore((s) => s.updateSettings)
   const showToast = useAppStore((s) => s.showToast)
 
   const activeTab = useMemo(
@@ -48,8 +51,24 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchMatchCount, setSearchMatchCount] = useState(0)
   const [searchActiveIndex, setSearchActiveIndex] = useState(0)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [lightbox, setLightbox] = useState<LightboxContent | null>(null)
+
+  // Support lightweight URL preview params in browser dev/screenshot mode
+  useEffect(() => {
+    if (desktopBridge) return
+    const params = new URLSearchParams(window.location.search)
+    const themeParam = params.get('theme') as ThemeId | null
+    if (themeParam && themeParam in THEME_META) {
+      updateSettings({ theme: themeParam })
+    }
+    if (params.get('toc') === '1') setTocOpen(true)
+    if (params.get('palette') === '1') setPaletteOpen(true)
+    if (params.get('mode') === 'edit') setMode(activeTab.id, 'edit', 18)
+    // Run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Compile active markdown only when content changes
   const compiled = useMemo(
@@ -111,11 +130,50 @@ export default function App() {
     fileInputRef.current?.click()
   }, [openDocument])
 
+  const handleOpenRecent = useCallback(
+    async (file: RecentFile) => {
+      if (!desktopBridge) {
+        showToast('最近文件直开需在桌面版中使用', 'info')
+        return
+      }
+      const res = await desktopBridge.readFile(file.path)
+      if (res) {
+        openDocument({ path: res.path, name: res.name, content: res.content })
+      } else {
+        showToast(`文件不存在或无法读取：${file.title}`, 'warn')
+      }
+    },
+    [openDocument, showToast],
+  )
+
+  const handleExportPdf = useCallback(async () => {
+    const current = useAppStore.getState().tabs.find((t) => t.id === activeTabId)
+    if (!current) return
+
+    if (current.mode === 'edit') {
+      setMode(current.id, 'read')
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      )
+    }
+
+    if (desktopBridge) {
+      const res = await desktopBridge.exportPdf(current.title)
+      if (res?.ok) {
+        showToast('PDF 已导出', 'success')
+      } else if (res) {
+        showToast('PDF 导出失败', 'warn')
+      }
+      return
+    }
+
+    window.print()
+  }, [activeTabId, setMode, showToast])
+
   const handleSave = useCallback(async () => {
     const current = useAppStore.getState().tabs.find((t) => t.id === activeTabId)
     if (!current) return
 
-    // Preserve original line endings
     const normalized =
       current.eol === '\r\n'
         ? current.content.replace(/\r?\n/g, '\r\n')
@@ -138,7 +196,6 @@ export default function App() {
       return
     }
 
-    // Browser fallback: download as .md file
     if (current.webHandle && 'createWritable' in current.webHandle) {
       try {
         const writable = await current.webHandle.createWritable()
@@ -178,7 +235,6 @@ export default function App() {
 
   const handleToggleMode = useCallback(() => {
     if (activeTab.mode === 'read') {
-      // Pick the first visible block line in viewport when entering edit
       const container = scrollContainerRef.current
       let targetLine: number | null = null
       if (container) {
@@ -199,6 +255,20 @@ export default function App() {
       setMode(activeTab.id, 'read')
     }
   }, [activeTab.id, activeTab.mode, setMode])
+
+  const handleJumpHeading = useCallback(
+    (id: string) => {
+      if (activeTab.mode !== 'read') {
+        setMode(activeTab.id, 'read')
+        window.setTimeout(() => {
+          document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }, 60)
+        return
+      }
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    },
+    [activeTab.id, activeTab.mode, setMode],
+  )
 
   const handleOpenRelativeMd = useCallback(
     async (relativeHref: string) => {
@@ -229,17 +299,29 @@ export default function App() {
         target?.tagName === 'TEXTAREA' ||
         target?.closest('.cm-editor') != null
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+      const key = e.key.toLowerCase()
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && key === 'p') {
+        e.preventDefault()
+        void handleExportPdf()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (key === 'k' || key === 'p')) {
+        e.preventDefault()
+        setPaletteOpen((open) => !open)
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'o') {
         e.preventDefault()
         void handleOpenFile()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      if ((e.ctrlKey || e.metaKey) && key === 's') {
         e.preventDefault()
         void handleSave()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if ((e.ctrlKey || e.metaKey) && key === 'f') {
         e.preventDefault()
         setSearchOpen(true)
         return
@@ -249,17 +331,17 @@ export default function App() {
         setTocOpen(!tocOpen)
         return
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+      if ((e.ctrlKey || e.metaKey) && key === 'e') {
         e.preventDefault()
         handleToggleMode()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'w') {
+      if ((e.ctrlKey || e.metaKey) && key === 'w') {
         e.preventDefault()
         handleCloseTab(activeTabId)
         return
       }
-      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'e') {
+      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && key === 'e') {
         e.preventDefault()
         handleToggleMode()
       }
@@ -269,6 +351,7 @@ export default function App() {
   }, [
     activeTabId,
     handleCloseTab,
+    handleExportPdf,
     handleOpenFile,
     handleSave,
     handleToggleMode,
@@ -277,7 +360,6 @@ export default function App() {
     tocOpen,
   ])
 
-  // Drag & drop support (works in both WebView2 and browser)
   const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault()
     setDragOver(false)
@@ -324,6 +406,7 @@ export default function App() {
       {/* Reading progress hairline */}
       {activeTab.mode === 'read' && (
         <div
+          data-no-print
           className="fixed left-0 top-[43px] z-50 h-[2px] transition-[width] duration-100"
           style={{
             width: `${progress * 100}%`,
@@ -339,6 +422,8 @@ export default function App() {
         onOpenFile={() => void handleOpenFile()}
         onCloseTab={handleCloseTab}
         onToggleMode={handleToggleMode}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onExportPdf={() => void handleExportPdf()}
       />
 
       <TocDrawer
@@ -346,9 +431,7 @@ export default function App() {
         items={compiled.toc}
         activeId={activeHeadingId}
         onClose={() => setTocOpen(false)}
-        onSelect={(id) => {
-          document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        }}
+        onSelect={handleJumpHeading}
       />
 
       <SearchBar
@@ -376,12 +459,25 @@ export default function App() {
 
       <SettingsPopover open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
+      <CommandPalette
+        open={paletteOpen}
+        toc={compiled.toc}
+        isEditing={activeTab.mode === 'edit'}
+        onClose={() => setPaletteOpen(false)}
+        onOpenFile={() => void handleOpenFile()}
+        onOpenRecent={(file) => void handleOpenRecent(file)}
+        onToggleMode={handleToggleMode}
+        onExportPdf={() => void handleExportPdf()}
+        onJumpHeading={handleJumpHeading}
+      />
+
       <main className="h-full w-full">
         {activeTab.mode === 'read' ? (
           <ReaderView
             tab={activeTab}
             hast={compiled.hast}
             toc={compiled.toc}
+            tocOpen={tocOpen}
             frontmatter={compiled.frontmatter}
             readingMinutes={compiled.readingMinutes}
             charCount={compiled.charCount}
@@ -412,6 +508,7 @@ export default function App() {
       {/* Drag & drop overlay */}
       {dragOver && (
         <div
+          data-no-print
           className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm"
           style={{
             background: 'color-mix(in srgb, var(--ml-bg) 78%, transparent)',
@@ -434,6 +531,7 @@ export default function App() {
       {/* Subtle Toast */}
       {toast && (
         <div
+          data-no-print
           className="ml-animate-in pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border px-4 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xl"
           style={{
             background: 'var(--ml-bg-surface)',

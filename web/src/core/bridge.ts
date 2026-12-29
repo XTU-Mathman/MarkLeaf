@@ -1,4 +1,4 @@
-import type { DesktopBridge } from '../types'
+import type { DesktopBridge, WindowsIntegrationStatus } from '../types'
 
 interface RawWebViewBridge {
   invoke: (method: string, args?: Record<string, unknown>) => Promise<unknown>
@@ -98,6 +98,12 @@ function createWebView2Bridge(): DesktopBridge | null {
     saveFile: (path, content) => invoke<boolean>('saveFile', { path, content }),
     saveFileAs: (suggestedName, content) =>
       invoke<{ path: string; name: string } | null>('saveFileAs', { suggestedName, content }),
+    exportPdf: (suggestedName) =>
+      invoke<{ ok: boolean; path: string } | null>('exportPdf', { suggestedName }),
+    getWindowsIntegrationStatus: () =>
+      invoke<WindowsIntegrationStatus>('getWindowsIntegrationStatus'),
+    setWindowsIntegration: (opts) =>
+      invoke<WindowsIntegrationStatus>('setWindowsIntegration', opts),
     openExternal: (url) => invoke<void>('openExternal', { url }),
     resolveLocalAsset: (docPath, relativeSrc) =>
       invoke<string | null>('resolveLocalAsset', { docPath, relativeSrc }),

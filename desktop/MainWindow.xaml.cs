@@ -165,6 +165,9 @@ public partial class MainWindow : Window
                 "readFile" => HandleReadFile(args),
                 "saveFile" => HandleSaveFile(args),
                 "saveFileAs" => HandleSaveFileAs(args),
+                "exportPdf" => await HandleExportPdfAsync(args),
+                "getWindowsIntegrationStatus" => WindowsIntegration.GetStatus(),
+                "setWindowsIntegration" => HandleSetWindowsIntegration(args),
                 "openExternal" => HandleOpenExternal(args),
                 "resolveLocalAsset" => HandleResolveLocalAsset(args),
                 "windowAction" => HandleWindowAction(args),
@@ -181,7 +184,6 @@ public partial class MainWindow : Window
         {
             SendRpcResponse(id, null, ex.Message);
         }
-        await Task.CompletedTask;
     }
 
     private void SendRpcResponse(int id, object? result, string? error)
@@ -294,6 +296,53 @@ public partial class MainWindow : Window
             path = fullPath,
             name = Path.GetFileName(fullPath),
         };
+    }
+
+    private async Task<object?> HandleExportPdfAsync(JsonElement args)
+    {
+        if (WebView.CoreWebView2 is null) return null;
+
+        var suggested = args.TryGetProperty("suggestedName", out var s)
+            ? s.GetString() ?? "document"
+            : "document";
+        if (!suggested.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            suggested += ".pdf";
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出为 PDF",
+            FileName = suggested,
+            Filter = "PDF 文档 (*.pdf)|*.pdf",
+            DefaultExt = ".pdf",
+        };
+        if (dialog.ShowDialog(this) != true) return null;
+
+        var savePath = Path.GetFullPath(dialog.FileName);
+        var settings = WebView.CoreWebView2.Environment.CreatePrintSettings();
+        settings.ShouldPrintBackgrounds = true;
+        settings.ShouldPrintHeaderAndFooter = false;
+        settings.MarginTop = 0.45;
+        settings.MarginBottom = 0.45;
+        settings.MarginLeft = 0.45;
+        settings.MarginRight = 0.45;
+
+        var ok = await WebView.CoreWebView2.PrintToPdfAsync(savePath, settings);
+        return new { ok, path = savePath };
+    }
+
+    private static object HandleSetWindowsIntegration(JsonElement args)
+    {
+        if (args.TryGetProperty("contextMenu", out var ctx))
+        {
+            WindowsIntegration.SetContextMenu(ctx.GetBoolean());
+        }
+        if (args.TryGetProperty("fileAssociation", out var fa))
+        {
+            WindowsIntegration.SetFileAssociation(fa.GetBoolean());
+        }
+        return WindowsIntegration.GetStatus();
     }
 
     private static object? HandleOpenExternal(JsonElement args)

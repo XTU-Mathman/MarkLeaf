@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { desktopBridge } from '../core/bridge'
 import { FONT_OPTIONS, THEME_META, WIDTH_OPTIONS, useAppStore } from '../stores/appStore'
-import type { FontId, ThemeId, WidthId } from '../types'
+import type { FontId, ThemeId, WidthId, WindowsIntegrationStatus } from '../types'
 
 export function SettingsPopover({
   open,
@@ -11,7 +12,42 @@ export function SettingsPopover({
 }) {
   const settings = useAppStore((s) => s.settings)
   const updateSettings = useAppStore((s) => s.updateSettings)
+  const showToast = useAppStore((s) => s.showToast)
   const panelRef = useRef<HTMLDivElement>(null)
+  const [winStatus, setWinStatus] = useState<WindowsIntegrationStatus | null>(null)
+  const [winBusy, setWinBusy] = useState(false)
+
+  useEffect(() => {
+    if (!open || !desktopBridge) return
+    let cancelled = false
+    void desktopBridge.getWindowsIntegrationStatus().then((status) => {
+      if (!cancelled) setWinStatus(status)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  const toggleIntegration = async (field: 'contextMenu' | 'fileAssociation', value: boolean) => {
+    if (!desktopBridge || winBusy) return
+    setWinBusy(true)
+    try {
+      const updated = await desktopBridge.setWindowsIntegration({ [field]: value })
+      setWinStatus(updated)
+      if (field === 'contextMenu') {
+        showToast(value ? '已添加右键“用 MarkLeaf 阅读”' : '已移除右键菜单', 'success')
+      } else {
+        showToast(
+          value ? '已注册 .md 打开方式（可在“打开方式”中选择）' : '已取消 .md 打开方式注册',
+          'success',
+        )
+      }
+    } catch (err) {
+      showToast(`设置失败：${err instanceof Error ? err.message : '未知错误'}`, 'warn')
+    } finally {
+      setWinBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -217,6 +253,41 @@ export function SettingsPopover({
           />
         </label>
       </div>
+
+      {/* Windows Explorer integration (desktop host only) */}
+      {desktopBridge && winStatus && (
+        <div
+          className="mt-3 space-y-2.5 border-t pt-3 text-xs"
+          style={{ borderColor: 'var(--ml-border)', color: 'var(--ml-text-secondary)' }}
+        >
+          <div
+            className="text-[11px] font-semibold uppercase tracking-widest"
+            style={{ color: 'var(--ml-text-muted)' }}
+          >
+            Windows 系统集成
+          </div>
+          <label className="flex cursor-pointer items-center justify-between">
+            <span>右键「用 MarkLeaf 阅读」</span>
+            <input
+              type="checkbox"
+              disabled={winBusy}
+              checked={winStatus.contextMenu}
+              onChange={(e) => void toggleIntegration('contextMenu', e.target.checked)}
+              className="h-3.5 w-3.5 accent-[var(--ml-accent)]"
+            />
+          </label>
+          <label className="flex cursor-pointer items-center justify-between">
+            <span>注册 .md 打开方式</span>
+            <input
+              type="checkbox"
+              disabled={winBusy}
+              checked={winStatus.fileAssociation}
+              onChange={(e) => void toggleIntegration('fileAssociation', e.target.checked)}
+              className="h-3.5 w-3.5 accent-[var(--ml-accent)]"
+            />
+          </label>
+        </div>
+      )}
     </div>
   )
 }

@@ -140,6 +140,7 @@ export function ReaderView({
   tab,
   hast,
   toc,
+  tocOpen,
   frontmatter,
   readingMinutes,
   charCount,
@@ -157,6 +158,7 @@ export function ReaderView({
   tab: TabDoc
   hast: Root
   toc: TocItem[]
+  tocOpen: boolean
   frontmatter: FrontmatterEntry[]
   readingMinutes: number
   charCount: number
@@ -320,7 +322,10 @@ export function ReaderView({
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
-      className="ml-edit-hint-enabled h-full w-full overflow-y-auto px-6 pb-28 pt-[78px]"
+      className="ml-edit-hint-enabled h-full w-full overflow-y-auto px-6 pb-28 pt-[78px] transition-[padding-left] duration-200 ease-out"
+      style={{
+        paddingLeft: tocOpen ? '296px' : undefined,
+      }}
     >
       <div className="mx-auto w-full" style={{ maxWidth: 'calc(var(--ml-read-width) + 200px)' }}>
         {/* Compact Frontmatter Metadata Card */}

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A96E36" />
+      <stop offset="100%" stop-color="#74451D" />
+    </linearGradient>
+    <linearGradient id="paper" x1="68" y1="42" x2="188" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF8" />
+      <stop offset="100%" stop-color="#F2E9DA" />
+    </linearGradient>
+    <linearGradient id="leaf" x1="138" y1="118" x2="198" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6F9A66" />
+      <stop offset="100%" stop-color="#476E40" />
+    </linearGradient>
+    <filter id="shadow" x="48" y="34" width="160" height="196" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#3E230B" flood-opacity="0.28" />
+    </filter>
+  </defs>
+
+  <!-- Rounded warm wood backdrop -->
+  <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bg)" />
+  <rect x="13" y="13" width="230" height="230" rx="53" stroke="#FFF6E8" stroke-opacity="0.16" stroke-width="2" />
+
+  <!-- Clean folded reading sheet -->
+  <g filter="url(#shadow)">
+    <path d="M84 48h64l42 42v102c0 9.941-8.059 18-18 18H84c-9.941 0-18-8.059-18-18V66c0-9.941 8.059-18 18-18Z" fill="url(#paper)" />
+    <path d="M148 48v24c0 9.941 8.059 18 18 18h24l-42-42Z" fill="#DFCEB4" />
+  </g>
+
+  <!-- Minimal reading lines -->
+  <rect x="88" y="96" width="46" height="10" rx="5" fill="#9A622E" fill-opacity="0.88" />
+  <rect x="88" y="122" width="76" height="8" rx="4" fill="#4A3D2C" fill-opacity="0.22" />
+  <rect x="88" y="142" width="60" height="8" rx="4" fill="#4A3D2C" fill-opacity="0.18" />
+  <rect x="88" y="162" width="44" height="8" rx="4" fill="#4A3D2C" fill-opacity="0.16" />
+
+  <!-- Crisp pointed sage-green leaf -->
+  <path d="M202 126C167 124 142 141 138 176C137 180 140 183 144 182C179 178 200 157 202 126Z" fill="url(#leaf)" />
+  <path d="M132 190C148 172 167 154 189 138" stroke="#F8FBF5" stroke-width="4.2" stroke-linecap="round" stroke-opacity="0.92" />
+  <path d="M161 161L158 148M169 154L180 156" stroke="#F8FBF5" stroke-width="2.6" stroke-linecap="round" stroke-opacity="0.6" />
+</svg>

@@ -655,6 +655,7 @@ mark.ml-search-hit.is-active {
 .ml-editor-shell .cm-scroller {
   overflow: auto;
   padding: 40px 24px 120px;
+  font-family: var(--ml-font-mono) !important;
 }
 
 .ml-editor-shell .cm-content {
@@ -688,4 +689,64 @@ mark.ml-search-hit.is-active {
 .ml-editor-shell .cm-selectionBackground,
 .ml-editor-shell ::selection {
   background: var(--ml-accent-soft) !important;
+}
+
+/* ──────────────────────────────────────────────────────────────
+   Clean Print / PDF Export Layout
+   ────────────────────────────────────────────────────────────── */
+
+@media print {
+  html,
+  body,
+  #root,
+  main,
+  main > div {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+    padding: 0 !important;
+  }
+
+  .ml-titlebar,
+  header,
+  aside,
+  footer,
+  [data-no-print],
+  .ml-codeblock-header button,
+  .ml-mermaid-card button {
+    display: none !important;
+  }
+
+  .ml-prose {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .ml-table-wrap {
+    max-width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .ml-codeblock,
+  .ml-mermaid-card,
+  blockquote,
+  tr,
+  img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
 }

@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Building release for tag: $tag"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install and build web frontend
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore desktop dependencies
+        working-directory: desktop
+        run: dotnet restore
+
+      - name: Publish portable build (framework-dependent)
+        working-directory: desktop
+        run: >
+          dotnet publish MarkLeaf.csproj
+          -c Release
+          -r win-x64
+          --no-self-contained
+          -o "${{ runner.temp }}/staging-portable/MarkLeaf"
+
+      - name: Publish standalone build (self-contained)
+        working-directory: desktop
+        run: >
+          dotnet publish MarkLeaf.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishReadyToRun=false
+          -p:DebugType=None
+          -p:DebugSymbols=false
+          -o "${{ runner.temp }}/staging-standalone/MarkLeaf"
+
+      - name: Package release archives
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path "${{ runner.temp }}/artifacts" | Out-Null
+
+          foreach ($variant in @(
+            @{ Dir = "${{ runner.temp }}/staging-portable/MarkLeaf"; Zip = "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-portable.zip" },
+            @{ Dir = "${{ runner.temp }}/staging-standalone/MarkLeaf"; Zip = "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-standalone.zip" }
+          )) {
+            Get-ChildItem -Path $variant.Dir -Recurse -Include "*.pdb","*.xml" | Remove-Item -Force
+            Copy-Item -Path "LICENSE","README.md" -Destination $variant.Dir -Force
+            Compress-Archive -Path $variant.Dir -DestinationPath $variant.Zip -Force
+            Get-Item $variant.Zip | Select-Object Name, Length
+          }
+
+      - name: Extract release notes from CHANGELOG
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $notesPath = "${{ runner.temp }}/release-notes.md"
+          if (Test-Path "CHANGELOG.md") {
+            $raw = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+            $escaped = [regex]::Escape($tag)
+            $m = [regex]::Match($raw, "(?ms)^##\s+$escaped[^\r\n]*\r?\n(.*?)(?=^##\s+|\z)")
+            if ($m.Success) {
+              $m.Groups[1].Value.Trim() | Set-Content -Path $notesPath -Encoding UTF8
+            }
+          }
+          if (-not (Test-Path $notesPath) -or [string]::IsNullOrWhiteSpace((Get-Content $notesPath -Raw))) {
+            "MarkLeaf $tag release for Windows x64." | Set-Content -Path $notesPath -Encoding UTF8
+          }
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zips = @(
+            "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-portable.zip",
+            "${{ runner.temp }}/artifacts/MarkLeaf-$tag-win-x64-standalone.zip"
+          )
+          $exists = $true
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+
+          if ($exists) {
+            gh release upload $tag @zips --clobber
+          } else {
+            gh release create $tag @zips --title "MarkLeaf $tag" --notes-file "${{ runner.temp }}/release-notes.md"
+          }

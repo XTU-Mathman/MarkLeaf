@@ -2,18 +2,23 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>MarkLeaf</AssemblyName>
     <RootNamespace>MarkLeaf</RootNamespace>
     <ApplicationTitle>MarkLeaf</ApplicationTitle>
-    <Version>0.1.0</Version>
+    <ApplicationIcon>Assets\markleaf.ico</ApplicationIcon>
+    <Version>0.2.0</Version>
     <Authors>MarkLeaf Project</Authors>
     <Description>轻量、舒适的 Windows Markdown 阅读器</Description>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\markleaf.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />

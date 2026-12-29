@@ -1,5 +1,7 @@
 import {
   BookOpen,
+  Command,
+  FileDown,
   FolderOpen,
   ListTree,
   Minus,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react'
 import { desktopBridge } from '../core/bridge'
 import { useAppStore } from '../stores/appStore'
+import { BrandMark } from './BrandMark'
 
 export function TitleBar({
   isQuiet,
@@ -19,12 +22,16 @@ export function TitleBar({
   onOpenFile,
   onCloseTab,
   onToggleMode,
+  onOpenPalette,
+  onExportPdf,
 }: {
   isQuiet: boolean
   hasToc: boolean
   onOpenFile: () => void
   onCloseTab: (id: string) => void
   onToggleMode: () => void
+  onOpenPalette: () => void
+  onExportPdf: () => void
 }) {
   const tabs = useAppStore((s) => s.tabs)
   const activeTabId = useAppStore((s) => s.activeTabId)
@@ -66,21 +73,13 @@ export function TitleBar({
       }}
     >
       {/* Left: Brand & TOC toggle */}
-      <div
-        className="flex shrink-0 items-center gap-1"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
+      <div className="flex shrink-0 items-center gap-1">
         <div
-          className="flex items-center gap-1.5 rounded-lg px-2 py-1"
+          className="flex items-center gap-1.5 rounded-lg px-1.5 py-1"
           style={{ color: 'var(--ml-text-heading)' }}
           title="MarkLeaf 轻阅"
         >
-          <span
-            className="flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-bold text-white"
-            style={{ background: 'var(--ml-accent)' }}
-          >
-            M
-          </span>
+          <BrandMark size={21} />
         </div>
 
         <button
@@ -109,10 +108,7 @@ export function TitleBar({
       </div>
 
       {/* Center: Compact scrollable tab strip */}
-      <div
-        className="mx-2 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
+      <div className="no-scrollbar mx-2 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {tabs.map((tab) => {
           const active = tab.id === activeTabId
           const dirty = tab.content !== tab.savedContent
@@ -151,7 +147,11 @@ export function TitleBar({
                   onCloseTab(tab.id)
                 }}
                 className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded hover:bg-[var(--ml-bg-hover)] ${
-                  dirty ? 'hidden group-hover:flex' : active ? 'opacity-60 hover:opacity-100' : 'opacity-0 group-hover:opacity-70'
+                  dirty
+                    ? 'hidden group-hover:flex'
+                    : active
+                      ? 'opacity-60 hover:opacity-100'
+                      : 'opacity-0 group-hover:opacity-70'
                 }`}
                 title="关闭标签 (Ctrl+W)"
               >
@@ -172,11 +172,8 @@ export function TitleBar({
         </button>
       </div>
 
-      {/* Right: Mode switch, Search, Typography, Window controls */}
-      <div
-        className="flex shrink-0 items-center gap-1"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-      >
+      {/* Right: Mode switch, Palette, Export PDF, Search, Typography, Window controls */}
+      <div className="flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={onToggleMode}
@@ -190,6 +187,26 @@ export function TitleBar({
         >
           {isEditing ? <BookOpen size={13} /> : <PencilLine size={13} />}
           <span>{isEditing ? '返回阅读' : '编辑'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--ml-bg-hover)]"
+          style={{ color: 'var(--ml-text-secondary)' }}
+          title="命令面板与最近文件 (Ctrl+K)"
+        >
+          <Command size={14} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onExportPdf}
+          className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover:bg-[var(--ml-bg-hover)]"
+          style={{ color: 'var(--ml-text-secondary)' }}
+          title="导出为 PDF (Ctrl+Shift+P)"
+        >
+          <FileDown size={14} />
         </button>
 
         <button
