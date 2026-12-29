@@ -4,7 +4,7 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 import type { Element, Root, Text } from 'hast'
 import { Clock, FileText } from 'lucide-react'
 import { desktopBridge } from '../core/bridge'
-import { useAppStore } from '../stores/appStore'
+import { getTabScrollTop, useAppStore } from '../stores/appStore'
 import type { FrontmatterEntry, TabDoc, TocItem } from '../types'
 import { CodeBlock } from './CodeBlock'
 import type { LightboxContent } from './Lightbox'
@@ -136,12 +136,13 @@ function applySearchHighlight(root: HTMLElement, query: string): HTMLElement[] {
   return hits
 }
 
-export function ReaderView({
+export const ReaderView = React.memo(function ReaderView({
   tab,
   hast,
   toc,
   footnotes,
   leftPanelOpen,
+  tocOpen,
   isCompiling,
   frontmatter,
   readingMinutes,
@@ -150,7 +151,6 @@ export function ReaderView({
   searchActiveIndex,
   onSearchMatchesChange,
   onActiveHeadingChange,
-  onProgressChange,
   onQuietChange,
   onDoubleClickEdit,
   onToggleTask,
@@ -158,12 +158,14 @@ export function ReaderView({
   onOpenRelativeMd,
   onZoom,
   scrollContainerRef,
+  progressBarRef,
 }: {
   tab: TabDoc
   hast: Root
   toc: TocItem[]
   footnotes: Record<string, string>
   leftPanelOpen: boolean
+  tocOpen: boolean
   isCompiling: boolean
   frontmatter: FrontmatterEntry[]
   readingMinutes: number
@@ -172,7 +174,6 @@ export function ReaderView({
   searchActiveIndex: number
   onSearchMatchesChange: (count: number) => void
   onActiveHeadingChange: (id: string | null) => void
-  onProgressChange: (ratio: number) => void
   onQuietChange: (quiet: boolean) => void
   onDoubleClickEdit: (line: number | null) => void
   onToggleTask: (line: number, checked: boolean) => void
@@ -180,6 +181,7 @@ export function ReaderView({
   onOpenRelativeMd: (relativeHref: string) => void
   onZoom: (content: LightboxContent) => void
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
+  progressBarRef: React.RefObject<HTMLDivElement | null>
 }) {
   const showFrontmatter = useAppStore((s) => s.settings.showFrontmatter)
   const focusMode = useAppStore((s) => s.settings.focusMode)
@@ -190,7 +192,29 @@ export function ReaderView({
   const articleRef = useRef<HTMLElement>(null)
   const hitsRef = useRef<HTMLElement[]>([])
   const saveTimerRef = useRef<number | null>(null)
+  const scrollingTimerRef = useRef<number | null>(null)
+  const scrollRafRef = useRef<number | null>(null)
+  const lastTocCheckRef = useRef<number>(0)
   const lastScrollTabRef = useRef<string | null>(null)
+  const isQuietRef = useRef<boolean>(false)
+  const activeHeadingRef = useRef<string | null>(null)
+  const tocNodesRef = useRef<Array<{ id: string; el: HTMLElement }>>([])
+  const tocOpenRef = useRef<boolean>(tocOpen)
+  tocOpenRef.current = tocOpen
+
+  // Keep latest callbacks in refs so renderedContent memo never invalidates on parent renders
+  const onZoomRef = useRef(onZoom)
+  onZoomRef.current = onZoom
+  const onToggleTaskRef = useRef(onToggleTask)
+  onToggleTaskRef.current = onToggleTask
+  const onOpenRelativeMdRef = useRef(onOpenRelativeMd)
+  onOpenRelativeMdRef.current = onOpenRelativeMd
+  const onSearchMatchesChangeRef = useRef(onSearchMatchesChange)
+  onSearchMatchesChangeRef.current = onSearchMatchesChange
+  const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
+  onActiveHeadingChangeRef.current = onActiveHeadingChange
+  const onQuietChangeRef = useRef(onQuietChange)
+  onQuietChangeRef.current = onQuietChange
 
   const [selectionState, setSelectionState] = useState<SelectionState | null>(null)
   const [footnoteTip, setFootnoteTip] = useState<{
@@ -199,8 +223,46 @@ export function ReaderView({
     top: number
     left: number
   } | null>(null)
+  const selectionOpenRef = useRef(false)
+  selectionOpenRef.current = selectionState !== null
+  const footnoteOpenRef = useRef(false)
+  footnoteOpenRef.current = footnoteTip !== null
 
   const clearSelectionPopover = useCallback(() => setSelectionState(null), [])
+
+  const updateProgressBarDom = useCallback(
+    (el: HTMLDivElement) => {
+      const bar = progressBarRef.current
+      if (!bar) return
+      const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight)
+      const ratio = el.scrollHeight <= el.clientHeight ? 0 : Math.min(1, el.scrollTop / maxScroll)
+      bar.style.transform = `scaleX(${ratio})`
+      bar.style.opacity = ratio > 0.01 ? '0.72' : '0'
+    },
+    [progressBarRef],
+  )
+
+  const syncActiveHeading = useCallback(
+    (el: HTMLDivElement) => {
+      const nodes = tocNodesRef.current
+      if (nodes.length === 0) return
+      let currentId: string | null = nodes[0].id
+      const containerTop = el.getBoundingClientRect().top
+      for (const item of nodes) {
+        const offset = item.el.getBoundingClientRect().top - containerTop
+        if (offset <= 110) {
+          currentId = item.id
+        } else {
+          break
+        }
+      }
+      if (currentId !== activeHeadingRef.current) {
+        activeHeadingRef.current = currentId
+        onActiveHeadingChangeRef.current(currentId)
+      }
+    },
+    [],
+  )
 
   const renderedContent = useMemo(() => {
     const components: Partial<Components> = {
@@ -212,7 +274,7 @@ export function ReaderView({
           <CodeBlock
             language={lang}
             rawCode={rawCode}
-            onZoomSvg={(html, title) => onZoom({ kind: 'svg', html, title })}
+            onZoomSvg={(html, title) => onZoomRef.current({ kind: 'svg', html, title })}
           >
             {props.children}
           </CodeBlock>
@@ -224,7 +286,12 @@ export function ReaderView({
         </div>
       ),
       img: (props: React.ImgHTMLAttributes<HTMLImageElement>) => (
-        <DocImage src={props.src} alt={props.alt} docPath={tab.path} onZoom={onZoom} />
+        <DocImage
+          src={props.src}
+          alt={props.alt}
+          docPath={tab.path}
+          onZoom={(content) => onZoomRef.current(content)}
+        />
       ),
       input: (
         props: React.InputHTMLAttributes<HTMLInputElement> & {
@@ -239,7 +306,7 @@ export function ReaderView({
             <input
               type="checkbox"
               checked={Boolean(props.checked)}
-              onChange={(e) => onToggleTask(taskLine, e.target.checked)}
+              onChange={(e) => onToggleTaskRef.current(taskLine, e.target.checked)}
               title="点击切换任务完成状态"
             />
           )
@@ -275,7 +342,7 @@ export function ReaderView({
           }
           if (/\.(md|markdown|mdown|mkd|txt)(#.*)?$/i.test(href)) {
             e.preventDefault()
-            onOpenRelativeMd(href)
+            onOpenRelativeMdRef.current(href)
           }
         }
         return (
@@ -311,7 +378,36 @@ export function ReaderView({
       passNode: true,
       components,
     })
-  }, [hast, tab.path, footnotes, onZoom, onToggleTask, onOpenRelativeMd])
+  }, [hast, tab.path, footnotes])
+
+  // Cache TOC heading DOM nodes whenever rendered content or TOC changes
+  useEffect(() => {
+    const resolved: Array<{ id: string; el: HTMLElement }> = []
+    for (const item of toc) {
+      const headingEl = document.getElementById(item.id)
+      if (headingEl) resolved.push({ id: item.id, el: headingEl })
+    }
+    tocNodesRef.current = resolved
+    if (tocOpenRef.current && scrollContainerRef.current) {
+      syncActiveHeading(scrollContainerRef.current)
+    }
+  }, [renderedContent, toc, scrollContainerRef, syncActiveHeading])
+
+  // Immediately compute active heading when TOC drawer opens
+  useEffect(() => {
+    if (tocOpen && scrollContainerRef.current) {
+      syncActiveHeading(scrollContainerRef.current)
+    }
+  }, [tocOpen, scrollContainerRef, syncActiveHeading])
+
+  // Clean up timers & rAF on unmount
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current)
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+      if (scrollingTimerRef.current !== null) window.clearTimeout(scrollingTimerRef.current)
+    }
+  }, [])
 
   // Reverse anchor: jump smoothly to target line when returning from edit -> read or folder search
   useEffect(() => {
@@ -341,20 +437,31 @@ export function ReaderView({
       window.setTimeout(() => el.classList.remove('ml-anchor-flash'), 1200)
     }
 
+    if (scrollContainerRef.current) {
+      updateProgressBarDom(scrollContainerRef.current)
+      const nextQuiet = scrollContainerRef.current.scrollTop > 72
+      isQuietRef.current = nextQuiet
+      onQuietChangeRef.current(nextQuiet)
+    }
+
     lastScrollTabRef.current = tab.id
     clearReadTargetLine(tab.id)
-  }, [tab.id, tab.readTargetLine, renderedContent, isCompiling, clearReadTargetLine])
+  }, [tab.id, tab.readTargetLine, renderedContent, isCompiling, clearReadTargetLine, scrollContainerRef, updateProgressBarDom])
 
   // Restore scroll position when switching tabs
   useEffect(() => {
     const el = scrollContainerRef.current
     if (!el || tab.readTargetLine) return
     if (lastScrollTabRef.current !== tab.id) {
-      el.scrollTop = tab.scrollTop
+      const savedTop = getTabScrollTop(tab.id, tab.scrollTop)
+      el.scrollTop = savedTop
       lastScrollTabRef.current = tab.id
-      onQuietChange(tab.scrollTop > 72)
+      const nextQuiet = savedTop > 72
+      isQuietRef.current = nextQuiet
+      onQuietChangeRef.current(nextQuiet)
+      updateProgressBarDom(el)
     }
-  }, [tab.id, tab.scrollTop, tab.readTargetLine, scrollContainerRef, onQuietChange])
+  }, [tab.id, tab.scrollTop, tab.readTargetLine, scrollContainerRef, updateProgressBarDom])
 
   // Dismiss selection popover on outside click / key / tab switch
   useEffect(() => {
@@ -368,8 +475,8 @@ export function ReaderView({
     if (!article) return
     const hits = applySearchHighlight(article, searchQuery)
     hitsRef.current = hits
-    onSearchMatchesChange(hits.length)
-  }, [searchQuery, renderedContent, onSearchMatchesChange])
+    onSearchMatchesChangeRef.current(hits.length)
+  }, [searchQuery, renderedContent])
 
   useEffect(() => {
     const hits = hitsRef.current
@@ -384,35 +491,55 @@ export function ReaderView({
   }, [searchActiveIndex, searchQuery])
 
   const handleScroll = () => {
-    setSelectionState(null)
-    setFootnoteTip(null)
+    if (selectionOpenRef.current) setSelectionState(null)
+    if (footnoteOpenRef.current) setFootnoteTip(null)
+
     const el = scrollContainerRef.current
     if (!el) return
-    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight)
-    const ratio = el.scrollHeight <= el.clientHeight ? 0 : Math.min(1, el.scrollTop / maxScroll)
-    onProgressChange(ratio)
-    onQuietChange(el.scrollTop > 72)
 
-    if (toc.length > 0) {
-      let currentId: string | null = toc[0].id
-      const containerTop = el.getBoundingClientRect().top
-      for (const item of toc) {
-        const headingEl = document.getElementById(item.id)
-        if (!headingEl) continue
-        const offset = headingEl.getBoundingClientRect().top - containerTop
-        if (offset <= 110) {
-          currentId = item.id
-        } else {
-          break
+    // Suppress hover background repaints on prose blocks while actively scrolling
+    if (!el.classList.contains('ml-is-scrolling')) {
+      el.classList.add('ml-is-scrolling')
+    }
+    if (scrollingTimerRef.current !== null) window.clearTimeout(scrollingTimerRef.current)
+    scrollingTimerRef.current = window.setTimeout(() => {
+      el.classList.remove('ml-is-scrolling')
+      scrollingTimerRef.current = null
+    }, 140)
+
+    if (scrollRafRef.current === null) {
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null
+        const scroller = scrollContainerRef.current
+        if (!scroller) return
+
+        updateProgressBarDom(scroller)
+
+        const nextQuiet = scroller.scrollTop > 72
+        if (nextQuiet !== isQuietRef.current) {
+          isQuietRef.current = nextQuiet
+          onQuietChangeRef.current(nextQuiet)
         }
-      }
-      onActiveHeadingChange(currentId)
+
+        if (tocOpenRef.current) {
+          const now = performance.now()
+          if (now - lastTocCheckRef.current >= 64) {
+            lastTocCheckRef.current = now
+            syncActiveHeading(scroller)
+          }
+        }
+      })
     }
 
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current)
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     saveTimerRef.current = window.setTimeout(() => {
-      setScrollTop(tab.id, el.scrollTop)
-    }, 180)
+      const scroller = scrollContainerRef.current
+      if (scroller) {
+        setScrollTop(tab.id, scroller.scrollTop)
+        if (tocOpenRef.current) syncActiveHeading(scroller)
+      }
+      saveTimerRef.current = null
+    }, 220)
   }
 
   const handleMouseUp = () => {
@@ -626,4 +753,4 @@ export function ReaderView({
       )}
     </div>
   )
-}
+})

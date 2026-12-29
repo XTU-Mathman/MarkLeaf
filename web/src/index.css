@@ -8,7 +8,8 @@
 [data-theme="paper"] {
   --ml-bg: #f8f4ec;
   --ml-bg-elevated: #fdfaf3;
-  --ml-bg-surface: rgba(244, 238, 226, 0.88);
+  --ml-bg-surface: rgba(244, 238, 226, 0.92);
+  --ml-bg-chrome: rgba(248, 244, 236, 0.96);
   --ml-bg-hover: rgba(58, 49, 36, 0.06);
   --ml-bg-active: rgba(154, 98, 46, 0.12);
   --ml-bg-code: #efe8da;
@@ -45,7 +46,8 @@
 [data-theme="pure"] {
   --ml-bg: #ffffff;
   --ml-bg-elevated: #ffffff;
-  --ml-bg-surface: rgba(247, 248, 250, 0.90);
+  --ml-bg-surface: rgba(247, 248, 250, 0.93);
+  --ml-bg-chrome: rgba(255, 255, 255, 0.96);
   --ml-bg-hover: rgba(15, 23, 42, 0.05);
   --ml-bg-active: rgba(37, 99, 235, 0.09);
   --ml-bg-code: #f4f6f8;
@@ -81,7 +83,8 @@
 [data-theme="dusk"] {
   --ml-bg: #1e1f22;
   --ml-bg-elevated: #26282c;
-  --ml-bg-surface: rgba(34, 36, 40, 0.90);
+  --ml-bg-surface: rgba(34, 36, 40, 0.93);
+  --ml-bg-chrome: rgba(30, 31, 34, 0.96);
   --ml-bg-hover: rgba(255, 255, 255, 0.06);
   --ml-bg-active: rgba(196, 154, 108, 0.16);
   --ml-bg-code: #27292e;
@@ -117,7 +120,8 @@
 [data-theme="oled"] {
   --ml-bg: #0b0c0e;
   --ml-bg-elevated: #141518;
-  --ml-bg-surface: rgba(16, 17, 20, 0.92);
+  --ml-bg-surface: rgba(16, 17, 20, 0.94);
+  --ml-bg-chrome: rgba(11, 12, 14, 0.96);
   --ml-bg-hover: rgba(255, 255, 255, 0.07);
   --ml-bg-active: rgba(139, 172, 232, 0.16);
   --ml-bg-code: #14161a;
@@ -182,7 +186,6 @@ body,
   color: var(--ml-text);
   font-family: var(--ml-font-sans);
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
 /* Subtle custom scrollbars */
@@ -232,6 +235,7 @@ body,
   letter-spacing: 0.01em;
   word-wrap: break-word;
   overflow-wrap: break-word;
+  contain: layout style;
 }
 
 .ml-prose > *:first-child {
@@ -542,6 +546,7 @@ body,
   background: var(--ml-bg-elevated);
   width: 100%;
   max-width: min(92vw, calc(var(--ml-read-width) + 180px));
+  contain: layout style;
 }
 
 .ml-prose table {
@@ -586,6 +591,7 @@ body,
   border: 1px solid var(--ml-border);
   background: var(--ml-bg-code);
   overflow: hidden;
+  contain: layout style;
 }
 
 .ml-codeblock-header {
@@ -727,13 +733,12 @@ body,
   display: inline-block;
 }
 
-/* Subtle line hover affordance for double-click to edit */
+/* Subtle line hover affordance for double-click to edit (paused while actively scrolling) */
 .ml-prose [data-line] {
-  transition: background-color 0.15s ease;
   border-radius: 4px;
 }
 
-.ml-edit-hint-enabled .ml-prose [data-line]:hover {
+.ml-edit-hint-enabled:not(.ml-is-scrolling) .ml-prose [data-line]:hover {
   background-color: var(--ml-bg-hover);
 }
 

@@ -16,6 +16,13 @@ const SETTINGS_KEY = 'markleaf.settings.v1'
 const RECENT_KEY = 'markleaf.recent.v1'
 const SCROLL_KEY = 'markleaf.scroll.v1'
 
+// In-memory live scroll positions per tab so scrolling never triggers Zustand/React re-renders
+const tabScrollCache = new Map<string, number>()
+
+export function getTabScrollTop(tabId: string, fallback: number): number {
+  return tabScrollCache.get(tabId) ?? fallback
+}
+
 export const THEME_META: Record<
   ThemeId,
   { label: string; bg: string; fg: string; accent: string; isDark: boolean }
@@ -277,6 +284,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const { tabs, activeTabId } = get()
       const idx = tabs.findIndex((t) => t.id === id)
       if (idx === -1) return
+      tabScrollCache.delete(id)
       const nextTabs = tabs.filter((t) => t.id !== id)
       if (nextTabs.length === 0) {
         const welcome = createWelcomeTab()
@@ -354,12 +362,9 @@ export const useAppStore = create<AppState>((set, get) => {
       })),
 
     setScrollTop: (id, scrollTop) => {
+      tabScrollCache.set(id, scrollTop)
       const tab = get().tabs.find((t) => t.id === id)
-      if (!tab) return
-      if (tab.path) saveScrollPosition(tab.path, scrollTop)
-      set((state) => ({
-        tabs: state.tabs.map((t) => (t.id === id ? { ...t, scrollTop } : t)),
-      }))
+      if (tab?.path) saveScrollPosition(tab.path, scrollTop)
     },
 
     updateSettings: (partial) => {

@@ -106,13 +106,13 @@ export function TitleBar({
         if (target.closest('button, input, [data-no-drag]')) return
         void desktopBridge.windowAction('maximize')
       }}
-      className={`ml-titlebar fixed left-0 right-0 top-0 z-40 flex h-[44px] items-center border-b px-2.5 backdrop-blur-xl select-none ${
+      className={`ml-titlebar fixed left-0 right-0 top-0 z-40 flex h-[44px] items-center border-b px-2.5 select-none ${
         autoHideChrome && isQuiet && !isEditing && leftPanel === 'none' && !settingsOpen && !searchOpen && !snapOpen
           ? 'is-quiet'
           : ''
       }`}
       style={{
-        background: 'var(--ml-bg-surface)',
+        background: 'var(--ml-bg-chrome)',
         borderColor: isQuiet && !isEditing ? 'transparent' : 'var(--ml-border)',
       }}
     >

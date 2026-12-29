@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.4.0"
+  #define AppVersion "0.4.1"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\..\desktop\bin\Release\net8.0-windows\win-x64\publish"

@@ -2,6 +2,17 @@
 
 所有显著变更都会记录在此文件中。版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## v0.4.1 — 2026-12-29
+
+### 性能优化
+
+- **彻底修复阅读区上下滚动掉帧/卡顿问题**：
+  - 将阅读进度条从 React 状态解耦为直接 `ref` + GPU `transform: scaleX()`，滚动期间**零顶层组件重渲染**；
+  - 稳定传给 `ReaderView` 的全部回调函数并用 `React.memo` 与 refs 隔离，杜绝滚动时重复执行 `toJsxRuntime` 整篇重建与全文搜索高亮扫描；
+  - 将滚动位置缓存从 Zustand `tabs` 状态剥离为内存表 + 防抖落盘，滚动停止时同样零全树重渲染；
+  - 使用单次 `requestAnimationFrame` 合并滚动逻辑，缓存目录标题节点并仅在目录抽屉展开时节流计算 ScrollSpy，平时滚动零 `getBoundingClientRect()` 强制回流；
+  - 去除全宽标题栏与侧栏的高开销 `backdrop-blur-xl` 逐帧重模糊、移除全局 `text-rendering: optimizeLegibility`，并在滚动期间暂停段落 `:hover` 背景重绘。
+
 ## v0.4.0 — 2026-12-29
 
 ### 新增

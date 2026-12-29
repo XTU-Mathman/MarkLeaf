@@ -52,10 +52,10 @@ export default function App() {
   )
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const progressBarRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const editorCursorLineRef = useRef<number>(1)
 
-  const [progress, setProgress] = useState(0)
   const [isQuiet, setIsQuiet] = useState(false)
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -409,6 +409,18 @@ export default function App() {
     [activeTab.id, activeTab.mode, setMode],
   )
 
+  const handleSearchMatchesChange = useCallback((count: number) => {
+    setSearchMatchCount(count)
+    setSearchActiveIndex((prev) => (count === 0 ? 0 : Math.min(prev, count - 1)))
+  }, [])
+
+  const handleDoubleClickEdit = useCallback(
+    (line: number | null) => {
+      setMode(activeTabId, 'edit', line)
+    },
+    [activeTabId, setMode],
+  )
+
   const handleOpenRelativeMd = useCallback(
     async (relativeHref: string) => {
       if (!desktopBridge || !activeTab.path) {
@@ -566,12 +578,15 @@ export default function App() {
 
       {activeTab.mode === 'read' && (
         <div
+          ref={progressBarRef}
           data-no-print
-          className="fixed left-0 top-[43px] z-50 h-[2px] transition-[width] duration-100"
+          className="pointer-events-none fixed left-0 top-[43px] z-50 h-[2px] w-full"
           style={{
-            width: `${progress * 100}%`,
             background: 'var(--ml-accent)',
-            opacity: progress > 0.01 ? 0.72 : 0,
+            transformOrigin: 'left center',
+            transform: 'scaleX(0)',
+            opacity: 0,
+            willChange: 'transform',
           }}
         />
       )}
@@ -666,25 +681,23 @@ export default function App() {
             toc={compiled.toc}
             footnotes={compiled.footnotes}
             leftPanelOpen={leftPanelOpen}
+            tocOpen={leftPanel === 'toc'}
             isCompiling={isCompiling}
             frontmatter={compiled.frontmatter}
             readingMinutes={compiled.readingMinutes}
             charCount={compiled.charCount}
             searchQuery={searchQuery}
             searchActiveIndex={searchActiveIndex}
-            onSearchMatchesChange={(count) => {
-              setSearchMatchCount(count)
-              setSearchActiveIndex((prev) => (count === 0 ? 0 : Math.min(prev, count - 1)))
-            }}
+            onSearchMatchesChange={handleSearchMatchesChange}
             onActiveHeadingChange={setActiveHeadingId}
-            onProgressChange={setProgress}
             onQuietChange={setIsQuiet}
-            onDoubleClickEdit={(line) => setMode(activeTab.id, 'edit', line)}
-            onToggleTask={(line, checked) => void handleToggleTask(line, checked)}
-            onToggleHighlight={(line, text) => void handleToggleHighlight(line, text)}
-            onOpenRelativeMd={(href) => void handleOpenRelativeMd(href)}
+            onDoubleClickEdit={handleDoubleClickEdit}
+            onToggleTask={handleToggleTask}
+            onToggleHighlight={handleToggleHighlight}
+            onOpenRelativeMd={handleOpenRelativeMd}
             onZoom={setLightbox}
             scrollContainerRef={scrollContainerRef}
+            progressBarRef={progressBarRef}
           />
         ) : (
           <EditorView

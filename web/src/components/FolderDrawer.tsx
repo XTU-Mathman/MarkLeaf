@@ -132,9 +132,9 @@ export function FolderDrawer({
   return (
     <aside
       data-no-print
-      className="ml-animate-in fixed bottom-6 left-4 top-[54px] z-30 flex w-[264px] flex-col rounded-2xl border backdrop-blur-xl"
+      className="ml-animate-in fixed bottom-6 left-4 top-[54px] z-30 flex w-[264px] flex-col rounded-2xl border"
       style={{
-        background: 'var(--ml-bg-surface)',
+        background: 'var(--ml-bg-elevated)',
         borderColor: 'var(--ml-border)',
         boxShadow: 'var(--ml-shadow)',
       }}
