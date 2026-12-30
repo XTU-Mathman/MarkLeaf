@@ -65,6 +65,9 @@ const CALLOUT_META: Record<string, { label: string; kind: string }> = {
 const CJK_SKIP_TAGS = new Set(['code', 'pre', 'script', 'style', 'kbd', 'math', 'svg'])
 const CJK_BOUNDARY_RE =
   /([\u4e00-\u9fff\u3400-\u4dbf])([A-Za-z0-9])|([A-Za-z0-9])([\u4e00-\u9fff\u3400-\u4dbf])/g
+const MAX_HIGHLIGHT_CODE_CHARS = 25_000
+const MAX_CJK_SPACING_DOC_CHARS = 60_000
+const FRONTMATTER_SCAN_LIMIT = 16_384
 
 function extractText(node: Element | Text): string {
   if (node.type === 'text') return node.value
@@ -110,7 +113,9 @@ export function extractFrontmatter(markdown: string): {
   entries: FrontmatterEntry[]
   lineCount: number
 } {
-  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+  const head =
+    markdown.length > FRONTMATTER_SCAN_LIMIT ? markdown.slice(0, FRONTMATTER_SCAN_LIMIT) : markdown
+  const match = head.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
   if (!match) return { entries: [], lineCount: 0 }
   const entries = parseSimpleYaml(match[1])
   const lineCount = match[0].split(/\r?\n/).length
@@ -340,6 +345,44 @@ function rehypeCjkSpacing() {
   }
 }
 
+function getTextLengthCapped(node: Element | Text, cap: number): number {
+  if (node.type === 'text') return node.value.length
+  let total = 0
+  for (const child of node.children) {
+    if (child.type === 'text' || child.type === 'element') {
+      total += getTextLengthCapped(child, cap - total)
+      if (total > cap) return total
+    }
+  }
+  return total
+}
+
+function rehypeSkipHugeCodeHighlight() {
+  return (tree: Root) => {
+    visit(tree, 'element', (node: Element) => {
+      if (node.tagName !== 'pre' || !node.children.length) return
+      const first = node.children[0]
+      if (first.type !== 'element' || first.tagName !== 'code') return
+      const className = first.properties?.className
+      const classes = Array.isArray(className) ? className.map(String) : []
+      if (classes.includes('nohighlight')) return
+      if (getTextLengthCapped(first, MAX_HIGHLIGHT_CODE_CHARS) > MAX_HIGHLIGHT_CODE_CHARS) {
+        first.properties = { ...first.properties, className: [...classes, 'nohighlight'] }
+      }
+    })
+  }
+}
+
+function rehypeStripPositions() {
+  return (tree: Root) => {
+    visit(tree, (node) => {
+      if ('position' in node) {
+        delete (node as { position?: unknown }).position
+      }
+    })
+  }
+}
+
 function rehypeMarkMermaid() {
   return (tree: Root) => {
     visit(tree, 'element', (node: Element) => {
@@ -361,13 +404,92 @@ export function computeReadingStats(markdown: string): {
   charCount: number
   readingMinutes: number
 } {
-  const stripped = markdown
-    .replace(/^---\r?\n[\s\S]*?\r?\n---/, '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/[#>*_`[\]()-]/g, '')
-  const cjk = (stripped.match(/[\u4e00-\u9fff]/g) ?? []).length
-  const latinWords = (stripped.replace(/[\u4e00-\u9fff]/g, ' ').match(/\b\w+\b/g) ?? []).length
-  const charCount = stripped.replace(/\s+/g, '').length
+  const len = markdown.length
+  let i = 0
+
+  // Skip optional YAML frontmatter at top of file
+  if (markdown.startsWith('---\n') || markdown.startsWith('---\r\n')) {
+    const closeIdx = markdown.indexOf('\n---', 3)
+    if (closeIdx !== -1 && closeIdx < FRONTMATTER_SCAN_LIMIT) {
+      const nl = markdown.indexOf('\n', closeIdx + 4)
+      i = nl === -1 ? len : nl + 1
+    }
+  }
+
+  let cjk = 0
+  let latinWords = 0
+  let charCount = 0
+  let inLatinWord = false
+  let inFence = false
+  let atLineStart = true
+
+  while (i < len) {
+    if (atLineStart && markdown.startsWith('```', i)) {
+      inFence = !inFence
+      const nl = markdown.indexOf('\n', i + 3)
+      i = nl === -1 ? len : nl + 1
+      atLineStart = true
+      inLatinWord = false
+      continue
+    }
+
+    const code = markdown.charCodeAt(i)
+    if (code === 10 || code === 13) {
+      atLineStart = true
+      inLatinWord = false
+      i++
+      continue
+    }
+    atLineStart = false
+
+    if (inFence) {
+      i++
+      continue
+    }
+
+    if (code <= 32) {
+      inLatinWord = false
+      i++
+      continue
+    }
+
+    // Skip common Markdown punctuation
+    if (
+      code === 35 || // #
+      code === 62 || // >
+      code === 42 || // *
+      code === 95 || // _
+      code === 96 || // `
+      code === 91 || // [
+      code === 93 || // ]
+      code === 40 || // (
+      code === 41 || // )
+      code === 45 // -
+    ) {
+      inLatinWord = false
+      i++
+      continue
+    }
+
+    charCount++
+    if (code >= 0x4e00 && code <= 0x9fff) {
+      cjk++
+      inLatinWord = false
+    } else if (
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57)
+    ) {
+      if (!inLatinWord) {
+        latinWords++
+        inLatinWord = true
+      }
+    } else {
+      inLatinWord = false
+    }
+    i++
+  }
+
   const readingMinutes = Math.max(1, Math.round(cjk / 320 + latinWords / 200))
   return { charCount, readingMinutes }
 }
@@ -392,12 +514,17 @@ export function compileMarkdown(
     .use(rehypeInjectSourceLineAndToc, toc, footnotes)
     .use(rehypeTransformCallouts)
     .use(rehypeMarkMermaid)
+    .use(rehypeSkipHugeCodeHighlight)
     .use(rehypeKatex, { throwOnError: false, strict: 'ignore' as const })
     .use(rehypeHighlight, { detect: false, ignoreMissing: true })
 
-  if (options.cjkSpacing) {
+  // Avoid 3x-5x DOM node explosion on giant CJK+Latin documents
+  if (options.cjkSpacing && markdown.length <= MAX_CJK_SPACING_DOC_CHARS) {
     processor.use(rehypeCjkSpacing)
   }
+
+  // Strip AST position metadata once data-line/toc are extracted to cut memory & Worker clone cost
+  processor.use(rehypeStripPositions)
 
   const mdast = processor.parse(markdown)
   const hast = processor.runSync(mdast) as Root

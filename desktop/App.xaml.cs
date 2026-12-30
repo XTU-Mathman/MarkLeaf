@@ -13,6 +13,7 @@ public partial class App : Application
     private const string PipeName = "MarkLeaf.SingleInstance.Pipe.v1";
 
     private Mutex? _instanceMutex;
+    private bool _ownsMutex;
     private CancellationTokenSource? _pipeCts;
     private MainWindow? _mainWindow;
 
@@ -40,6 +41,7 @@ public partial class App : Application
             .ToArray();
 
         _instanceMutex = new Mutex(true, MutexName, out var isFirstInstance);
+        _ownsMutex = isFirstInstance;
         if (!isFirstInstance)
         {
             TryForwardArgsToPrimaryInstance(fileArgs);
@@ -123,7 +125,17 @@ public partial class App : Application
     {
         _pipeCts?.Cancel();
         _pipeCts?.Dispose();
-        _instanceMutex?.ReleaseMutex();
+        if (_ownsMutex)
+        {
+            try
+            {
+                _instanceMutex?.ReleaseMutex();
+            }
+            catch (ApplicationException)
+            {
+                // ignore if thread lost ownership during shutdown
+            }
+        }
         _instanceMutex?.Dispose();
         base.OnExit(e);
     }

@@ -239,11 +239,15 @@ export default function App() {
   const handleOpenLocalPath = useCallback(
     async (filePath: string, targetLine: number | null = null) => {
       if (!desktopBridge) return
-      const res = await desktopBridge.readFile(filePath)
-      if (res) {
-        openDocument({ path: res.path, name: res.name, content: res.content, targetLine })
-      } else {
-        showToast('无法读取该文件', 'warn')
+      try {
+        const res = await desktopBridge.readFile(filePath)
+        if (res) {
+          openDocument({ path: res.path, name: res.name, content: res.content, targetLine })
+        } else {
+          showToast('无法读取该文件', 'warn')
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '读取文件失败', 'warn')
       }
     },
     [openDocument, showToast],
@@ -271,10 +275,11 @@ export default function App() {
 
     if (current.mode === 'edit') {
       setMode(current.id, 'read')
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      )
     }
+    window.dispatchEvent(new CustomEvent('markleaf:flush-all'))
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
 
     if (desktopBridge) {
       const res = await desktopBridge.exportPdf(current.title)
@@ -416,11 +421,22 @@ export default function App() {
       if (activeTab.mode !== 'read') {
         setMode(activeTab.id, 'read')
         window.setTimeout(() => {
-          document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          window.dispatchEvent(new CustomEvent('markleaf:flush-all'))
+          window.requestAnimationFrame(() => {
+            document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          })
         }, 60)
         return
       }
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const el = document.getElementById(id)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      } else {
+        window.dispatchEvent(new CustomEvent('markleaf:flush-all'))
+        window.requestAnimationFrame(() => {
+          document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        })
+      }
     },
     [activeTab.id, activeTab.mode, setMode],
   )

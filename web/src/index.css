@@ -242,6 +242,12 @@ body,
   margin-top: 0 !important;
 }
 
+/* Skip layout & paint for offscreen blocks so giant documents open and scroll smoothly */
+.ml-prose > * {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
 .ml-prose h1,
 .ml-prose h2,
 .ml-prose h3,
@@ -868,6 +874,11 @@ mark.ml-search-hit.is-active {
   .ml-prose {
     max-width: 100% !important;
     padding: 0 !important;
+  }
+
+  .ml-prose > * {
+    content-visibility: visible !important;
+    contain-intrinsic-size: auto !important;
   }
 
   .ml-table-wrap {

@@ -157,6 +157,39 @@ describe('compileMarkdown', () => {
     expect(gapsInCode).toBe(0)
     expect(gapsDisabled).toBe(0)
   })
+
+  it('strips AST positions, skips huge code highlighting, and skips cjkSpacing on very large docs', () => {
+    const bigCode = 'const x = 1;\n'.repeat(2200) // ~28,600 chars
+    const bigCjk = '中文MarkLeaf阅读器与2026年性能测试。\n'.repeat(2700) // ~64,800 chars
+    const md = `${bigCjk}\n\`\`\`js\n${bigCode}\`\`\`\n`
+
+    const start = performance.now()
+    const res = compileMarkdown(md, { cjkSpacing: true })
+    const elapsed = performance.now() - start
+
+    let hasPosition = false
+    let gapsCount = 0
+    let bigCodeSkipped = false
+
+    visit(res.hast, (node) => {
+      if ('position' in node && (node as { position?: unknown }).position !== undefined) {
+        hasPosition = true
+      }
+      if (node.type === 'element') {
+        const el = node as Element
+        const cls = Array.isArray(el.properties?.className)
+          ? el.properties.className.map(String)
+          : []
+        if (cls.includes('ml-cjk-gap')) gapsCount++
+        if (el.tagName === 'code' && cls.includes('nohighlight')) bigCodeSkipped = true
+      }
+    })
+
+    expect(hasPosition).toBe(false)
+    expect(gapsCount).toBe(0)
+    expect(bigCodeSkipped).toBe(true)
+    expect(elapsed).toBeLessThan(3000)
+  })
 })
 
 describe('toggleHighlightAroundLine', () => {

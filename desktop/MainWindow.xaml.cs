@@ -210,7 +210,7 @@ public partial class MainWindow : Window
                 "searchFolder" => await HandleSearchFolderAsync(args),
                 "watchFolder" => HandleWatchFolder(args),
                 "unwatchFolder" => HandleUnwatchFolder(),
-                "readFile" => HandleReadFile(args),
+                "readFile" => await HandleReadFileAsync(args),
                 "saveFile" => HandleSaveFile(args),
                 "saveFileAs" => HandleSaveFileAs(args),
                 "exportPdf" => await HandleExportPdfAsync(args),
@@ -338,18 +338,27 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private static object? HandleReadFile(JsonElement args)
+    private static Task<object?> HandleReadFileAsync(JsonElement args)
     {
         var path = args.GetProperty("path").GetString();
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var fullPath = Path.GetFullPath(path);
-        if (!File.Exists(fullPath)) return null;
-        return new
+        if (string.IsNullOrWhiteSpace(path)) return Task.FromResult<object?>(null);
+
+        return Task.Run<object?>(() =>
         {
-            path = fullPath,
-            name = Path.GetFileName(fullPath),
-            content = File.ReadAllText(fullPath, Encoding.UTF8),
-        };
+            var fullPath = Path.GetFullPath(path);
+            if (!File.Exists(fullPath)) return null;
+            var info = new FileInfo(fullPath);
+            if (info.Length > 30L * 1024 * 1024)
+            {
+                throw new InvalidOperationException("文件超过 30 MB，为防止内存耗尽暂不直接打开。");
+            }
+            return new
+            {
+                path = fullPath,
+                name = Path.GetFileName(fullPath),
+                content = File.ReadAllText(fullPath, Encoding.UTF8),
+            };
+        });
     }
 
     private object HandleSaveFile(JsonElement args)

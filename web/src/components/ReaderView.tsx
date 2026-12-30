@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toJsxRuntime, type Components } from 'hast-util-to-jsx-runtime'
 import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
-import type { Element, Root, Text } from 'hast'
+import type { Element, Root, RootContent, Text } from 'hast'
 import { Clock, FileText } from 'lucide-react'
 import { desktopBridge } from '../core/bridge'
 import { getTabScrollTop, useAppStore } from '../stores/appStore'
@@ -136,6 +136,45 @@ function applySearchHighlight(root: HTMLElement, query: string): HTMLElement[] {
   return hits
 }
 
+const INITIAL_RENDER_BLOCKS = 80
+const CHUNK_RENDER_BLOCKS = 100
+
+function findChunkIndexForLine(chunks: RootContent[][], targetLine: number): number {
+  for (let i = 0; i < chunks.length; i++) {
+    for (const node of chunks[i]) {
+      if (node.type === 'element') {
+        const line = Number(node.properties?.['data-line'])
+        if (Number.isFinite(line) && line >= targetLine) return i
+      }
+    }
+  }
+  return Math.max(0, chunks.length - 1)
+}
+
+const HastChunk = React.memo(function HastChunk({
+  childrenNodes,
+  components,
+}: {
+  childrenNodes: RootContent[]
+  components: Partial<Components>
+}) {
+  const rendered = useMemo(
+    () =>
+      toJsxRuntime(
+        { type: 'root', children: childrenNodes },
+        {
+          Fragment,
+          jsx,
+          jsxs,
+          passNode: true,
+          components,
+        },
+      ),
+    [childrenNodes, components],
+  )
+  return <>{rendered}</>
+})
+
 export const ReaderView = React.memo(function ReaderView({
   tab,
   hast,
@@ -191,6 +230,7 @@ export const ReaderView = React.memo(function ReaderView({
 
   const articleRef = useRef<HTMLElement>(null)
   const hitsRef = useRef<HTMLElement[]>([])
+  const hasSearchHitsRef = useRef<boolean>(false)
   const saveTimerRef = useRef<number | null>(null)
   const scrollingTimerRef = useRef<number | null>(null)
   const scrollRafRef = useRef<number | null>(null)
@@ -201,6 +241,7 @@ export const ReaderView = React.memo(function ReaderView({
   const tocNodesRef = useRef<Array<{ id: string; el: HTMLElement }>>([])
   const tocOpenRef = useRef<boolean>(tocOpen)
   tocOpenRef.current = tocOpen
+  const [visibleChunkCount, setVisibleChunkCount] = useState(1)
 
   // Keep latest callbacks in refs so renderedContent memo never invalidates on parent renders
   const onZoomRef = useRef(onZoom)
@@ -264,8 +305,8 @@ export const ReaderView = React.memo(function ReaderView({
     [],
   )
 
-  const renderedContent = useMemo(() => {
-    const components: Partial<Components> = {
+  const components = useMemo<Partial<Components>>(
+    () => ({
       pre: (props: React.HTMLAttributes<HTMLPreElement> & { node?: Element }) => {
         const preNode = props.node
         const lang = preNode ? getCodeLanguage(preNode) : ''
@@ -328,7 +369,17 @@ export const ReaderView = React.memo(function ReaderView({
           if (href.startsWith('#')) {
             e.preventDefault()
             const target = document.getElementById(href.slice(1))
-            target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            if (target) {
+              target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            } else {
+              window.dispatchEvent(new CustomEvent('markleaf:flush-all'))
+              window.requestAnimationFrame(() => {
+                document.getElementById(href.slice(1))?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                })
+              })
+            }
             return
           }
           if (/^(https?:|mailto:)/i.test(href)) {
@@ -369,18 +420,77 @@ export const ReaderView = React.memo(function ReaderView({
           </a>
         )
       },
+    }),
+    [tab.path, footnotes],
+  )
+
+  const chunks = useMemo<RootContent[][]>(() => {
+    const children = hast.children
+    if (children.length === 0) return []
+    if (children.length <= INITIAL_RENDER_BLOCKS) return [children]
+    const out: RootContent[][] = [children.slice(0, INITIAL_RENDER_BLOCKS)]
+    for (let i = INITIAL_RENDER_BLOCKS; i < children.length; i += CHUNK_RENDER_BLOCKS) {
+      out.push(children.slice(i, i + CHUNK_RENDER_BLOCKS))
     }
+    return out
+  }, [hast])
 
-    return toJsxRuntime(hast, {
-      Fragment,
-      jsx,
-      jsxs,
-      passNode: true,
-      components,
-    })
-  }, [hast, tab.path, footnotes])
+  // Reset progressive chunk count whenever the compiled document changes
+  useEffect(() => {
+    if (chunks.length <= 1) {
+      setVisibleChunkCount(chunks.length || 1)
+      return
+    }
+    if (searchQuery.trim().length > 0) {
+      setVisibleChunkCount(chunks.length)
+      return
+    }
+    if (tab.readTargetLine) {
+      const idx = findChunkIndexForLine(chunks, tab.readTargetLine)
+      setVisibleChunkCount(Math.min(chunks.length, idx + 2))
+      return
+    }
+    setVisibleChunkCount(1)
+  }, [chunks, tab.readTargetLine, searchQuery])
 
-  // Cache TOC heading DOM nodes whenever rendered content or TOC changes
+  // Incrementally mount remaining chunks on idle frames so giant files never freeze the UI
+  useEffect(() => {
+    if (visibleChunkCount >= chunks.length) return
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    const advance = () => {
+      setVisibleChunkCount((prev) => Math.min(chunks.length, prev + 1))
+    }
+    if (win.requestIdleCallback) {
+      const id = win.requestIdleCallback(advance, { timeout: 120 })
+      return () => win.cancelIdleCallback?.(id)
+    }
+    const timer = window.setTimeout(advance, 16)
+    return () => window.clearTimeout(timer)
+  }, [visibleChunkCount, chunks.length])
+
+  // Flush all chunks on demand (PDF export, print, deep TOC jump, or search)
+  useEffect(() => {
+    if (chunks.length <= 1) return
+    const flush = () => setVisibleChunkCount(chunks.length)
+    window.addEventListener('markleaf:flush-all', flush)
+    window.addEventListener('beforeprint', flush)
+    return () => {
+      window.removeEventListener('markleaf:flush-all', flush)
+      window.removeEventListener('beforeprint', flush)
+    }
+  }, [chunks.length])
+
+  const effectiveChunkCount =
+    chunks.length === 0
+      ? 0
+      : searchQuery.trim().length > 0
+        ? chunks.length
+        : Math.min(chunks.length, Math.max(1, visibleChunkCount))
+
+  // Cache TOC heading DOM nodes whenever mounted chunks or TOC change
   useEffect(() => {
     const resolved: Array<{ id: string; el: HTMLElement }> = []
     for (const item of toc) {
@@ -391,7 +501,7 @@ export const ReaderView = React.memo(function ReaderView({
     if (tocOpenRef.current && scrollContainerRef.current) {
       syncActiveHeading(scrollContainerRef.current)
     }
-  }, [renderedContent, toc, scrollContainerRef, syncActiveHeading])
+  }, [effectiveChunkCount, chunks, toc, scrollContainerRef, syncActiveHeading])
 
   // Immediately compute active heading when TOC drawer opens
   useEffect(() => {
@@ -413,7 +523,13 @@ export const ReaderView = React.memo(function ReaderView({
   useEffect(() => {
     const targetLine = tab.readTargetLine
     const article = articleRef.current
-    if (!targetLine || !article || isCompiling) return
+    if (!targetLine || !article || isCompiling || chunks.length === 0) return
+
+    const neededChunks = Math.min(chunks.length, findChunkIndexForLine(chunks, targetLine) + 2)
+    if (effectiveChunkCount < neededChunks) {
+      setVisibleChunkCount(neededChunks)
+      return
+    }
 
     const blocks = Array.from(article.querySelectorAll<HTMLElement>('[data-line]'))
     let best: HTMLElement | null = null
@@ -446,7 +562,7 @@ export const ReaderView = React.memo(function ReaderView({
 
     lastScrollTabRef.current = tab.id
     clearReadTargetLine(tab.id)
-  }, [tab.id, tab.readTargetLine, renderedContent, isCompiling, clearReadTargetLine, scrollContainerRef, updateProgressBarDom])
+  }, [tab.id, tab.readTargetLine, chunks, effectiveChunkCount, isCompiling, clearReadTargetLine, scrollContainerRef, updateProgressBarDom])
 
   // Restore scroll position when switching tabs
   useEffect(() => {
@@ -469,14 +585,18 @@ export const ReaderView = React.memo(function ReaderView({
     setFootnoteTip(null)
   }, [tab.id, tab.content])
 
-  // Search highlight & scroll
+  // Search highlight & scroll (O(1) skip when query is empty and nothing was highlighted)
   useEffect(() => {
     const article = articleRef.current
     if (!article) return
+    if (!searchQuery.trim() && !hasSearchHitsRef.current) {
+      return
+    }
     const hits = applySearchHighlight(article, searchQuery)
     hitsRef.current = hits
+    hasSearchHitsRef.current = hits.length > 0
     onSearchMatchesChangeRef.current(hits.length)
-  }, [searchQuery, renderedContent])
+  }, [searchQuery, chunks, effectiveChunkCount])
 
   useEffect(() => {
     const hits = hitsRef.current
@@ -675,10 +795,35 @@ export const ReaderView = React.memo(function ReaderView({
           onClick={handleArticleClick}
           onMouseUp={handleMouseUp}
           onDoubleClick={handleDoubleClick}
-          className="ml-prose ml-animate-in"
+          className="ml-prose"
         >
-          {renderedContent}
+          {isCompiling && chunks.length === 0 ? (
+            <div
+              className="py-16 text-center text-sm"
+              style={{ color: 'var(--ml-text-muted)' }}
+            >
+              正在后台解析长文档…
+            </div>
+          ) : (
+            chunks.slice(0, effectiveChunkCount).map((slice, idx) => (
+              <HastChunk
+                key={`${tab.id}-${idx}`}
+                childrenNodes={slice}
+                components={components}
+              />
+            ))
+          )}
         </article>
+
+        {!isCompiling && effectiveChunkCount < chunks.length && (
+          <div
+            data-no-print
+            className="mx-auto mt-6 text-center text-xs"
+            style={{ maxWidth: 'var(--ml-read-width)', color: 'var(--ml-text-muted)' }}
+          >
+            正在渐进加载其余内容（{effectiveChunkCount} / {chunks.length} 段）…
+          </div>
+        )}
 
         <footer
           className="mx-auto mt-16 flex flex-wrap items-center justify-between gap-3 border-t pt-5 text-xs"

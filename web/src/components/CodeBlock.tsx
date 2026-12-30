@@ -27,11 +27,29 @@ export function MermaidBlock({
 }) {
   const theme = useAppStore((s) => s.settings.theme)
   const isDark = THEME_META[theme].isDark
+  const hostRef = useRef<HTMLDivElement>(null)
+  const [inView, setInView] = useState(typeof IntersectionObserver === 'undefined')
   const [svg, setSvg] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
   const idRef = useRef(`ml-mermaid-${Math.random().toString(36).slice(2, 10)}`)
 
   useEffect(() => {
+    if (inView || !hostRef.current || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '400px 0px' },
+    )
+    observer.observe(hostRef.current)
+    return () => observer.disconnect()
+  }, [inView])
+
+  useEffect(() => {
+    if (!inView) return
     let cancelled = false
     const render = async () => {
       try {
@@ -58,7 +76,7 @@ export function MermaidBlock({
     return () => {
       cancelled = true
     }
-  }, [code, isDark])
+  }, [code, isDark, inView])
 
   if (error) {
     return (
@@ -81,10 +99,11 @@ export function MermaidBlock({
   if (!svg) {
     return (
       <div
+        ref={hostRef}
         className="ml-mermaid-card text-sm"
-        style={{ color: 'var(--ml-text-muted)', cursor: 'default' }}
+        style={{ color: 'var(--ml-text-muted)', cursor: 'default', minHeight: '96px' }}
       >
-        正在渲染图表…
+        {inView ? '正在渲染图表…' : '图表将在滚动至此处时自动渲染'}
       </div>
     )
   }

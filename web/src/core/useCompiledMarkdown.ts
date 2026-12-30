@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { compileMarkdown, type CompiledMarkdown, type CompileOptions } from './markdown'
 
-const WORKER_CHAR_THRESHOLD = 40_000
+const WORKER_CHAR_THRESHOLD = 12_000
 
 let sharedWorker: Worker | null = null
 let workerBroken = false
@@ -46,7 +46,11 @@ export function useCompiledMarkdown(
     [markdown, cjkSpacing, useAsync],
   )
 
-  const [asyncCompiled, setAsyncCompiled] = useState<CompiledMarkdown | null>(null)
+  const [asyncState, setAsyncState] = useState<{
+    source: string
+    cjkSpacing: boolean
+    compiled: CompiledMarkdown
+  } | null>(null)
   const [isCompiling, setIsCompiling] = useState(false)
   const reqIdRef = useRef(0)
 
@@ -58,7 +62,11 @@ export function useCompiledMarkdown(
 
     const worker = getSharedWorker()
     if (!worker) {
-      setAsyncCompiled(compileMarkdown(markdown, { cjkSpacing }))
+      setAsyncState({
+        source: markdown,
+        cjkSpacing,
+        compiled: compileMarkdown(markdown, { cjkSpacing }),
+      })
       setIsCompiling(false)
       return
     }
@@ -66,16 +74,26 @@ export function useCompiledMarkdown(
     const reqId = ++reqIdRef.current
     setIsCompiling(true)
 
-    const handleMessage = (event: MessageEvent<{ id: number; result: CompiledMarkdown }>) => {
+    const handleMessage = (
+      event: MessageEvent<{ id: number; result?: CompiledMarkdown; error?: string }>,
+    ) => {
       if (event.data.id !== reqId) return
-      setAsyncCompiled(event.data.result)
+      if (event.data.result) {
+        setAsyncState({ source: markdown, cjkSpacing, compiled: event.data.result })
+      } else {
+        setAsyncState({ source: markdown, cjkSpacing, compiled: EMPTY_COMPILED })
+      }
       setIsCompiling(false)
     }
 
     const handleError = () => {
       workerBroken = true
       if (reqId === reqIdRef.current) {
-        setAsyncCompiled(compileMarkdown(markdown, { cjkSpacing }))
+        setAsyncState({
+          source: markdown,
+          cjkSpacing,
+          compiled: compileMarkdown(markdown, { cjkSpacing }),
+        })
         setIsCompiling(false)
       }
     }
@@ -90,8 +108,13 @@ export function useCompiledMarkdown(
     }
   }, [markdown, cjkSpacing, useAsync])
 
+  const validAsync =
+    asyncState && asyncState.source === markdown && asyncState.cjkSpacing === cjkSpacing
+      ? asyncState.compiled
+      : null
+
   return {
-    compiled: syncCompiled ?? asyncCompiled ?? EMPTY_COMPILED,
-    isCompiling: useAsync && isCompiling,
+    compiled: syncCompiled ?? validAsync ?? EMPTY_COMPILED,
+    isCompiling: useAsync && (isCompiling || !validAsync),
   }
 }
