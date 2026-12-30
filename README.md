@@ -1,5 +1,9 @@
 # MarkLeaf（轻阅）
 
+[![CI](https://github.com/XTU-Mathman/MarkLeaf/actions/workflows/ci.yml/badge.svg)](https://github.com/XTU-Mathman/MarkLeaf/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/XTU-Mathman/MarkLeaf)](https://github.com/XTU-Mathman/MarkLeaf/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 轻量、舒适的 Windows Markdown 阅读器。**默认沉浸阅读，编辑只是辅助。**
 
 <p align="center">
