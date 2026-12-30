@@ -20,6 +20,6 @@
     </WindowChrome.WindowChrome>
 
     <Grid>
-        <wv2:WebView2 x:Name="WebView" />
+        <wv2:WebView2 x:Name="WebView" Margin="4" />
     </Grid>
 </Window>

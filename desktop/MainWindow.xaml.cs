@@ -35,11 +35,33 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern nint SendMessage(nint hWnd, int msg, nint wParam, nint lParam);
 
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out WinPoint lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinPoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    private const int VkLButton = 0x01;
     private const int WmNcLButtonDown = 0xA1;
     private const int HtCaption = 0x2;
+    private const int HtLeft = 10;
+    private const int HtRight = 11;
+    private const int HtTop = 12;
+    private const int HtTopLeft = 13;
+    private const int HtTopRight = 14;
+    private const int HtBottom = 15;
+    private const int HtBottomLeft = 16;
+    private const int HtBottomRight = 17;
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaWindowCornerPreference = 33;
     private const int DwmwcpRound = 2;
@@ -54,9 +76,26 @@ public partial class MainWindow : Window
             EmitEvent("folderChanged", scan));
 
         _windowState.Restore(this);
+        SyncResizeBorderMargin();
 
         Loaded += OnWindowLoaded;
+        StateChanged += OnWindowStateChanged;
         Closing += OnWindowClosing;
+    }
+
+    private void SyncResizeBorderMargin()
+    {
+        // Keep a thin 4px outer border for native WPF WindowChrome resize hit-testing when normal,
+        // and remove it when maximized for full-bleed screen edges.
+        WebView.Margin = WindowState == WindowState.Maximized
+            ? new Thickness(0)
+            : new Thickness(4);
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        SyncResizeBorderMargin();
+        EmitEvent("windowStateChanged", new { isMaximized = WindowState == WindowState.Maximized });
     }
 
     private async void OnWindowLoaded(object sender, RoutedEventArgs e)
@@ -104,6 +143,7 @@ public partial class MainWindow : Window
             core.DOMContentLoaded += (_, _) =>
             {
                 _webReady = true;
+                EmitEvent("windowStateChanged", new { isMaximized = WindowState == WindowState.Maximized });
                 if (_startupFiles.Length > 0)
                 {
                     OpenFilesFromHost(_startupFiles);
@@ -182,6 +222,7 @@ public partial class MainWindow : Window
                 "resolveLocalAsset" => HandleResolveLocalAsset(args),
                 "windowAction" => HandleWindowAction(args),
                 "windowDrag" => HandleWindowDrag(),
+                "windowResize" => HandleWindowResize(args),
                 "snapWindow" => HandleSnapWindow(args),
                 "setTitleBarTheme" => HandleSetTitleBarTheme(args),
                 "watchFile" => HandleWatchFile(args),
@@ -454,12 +495,48 @@ public partial class MainWindow : Window
 
     private object? HandleWindowDrag()
     {
-        Dispatcher.Invoke(() =>
+        Dispatcher.BeginInvoke(() =>
         {
+            if ((GetAsyncKeyState(VkLButton) & 0x8000) == 0) return;
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == 0) return;
             ReleaseCapture();
             SendMessage(hwnd, WmNcLButtonDown, HtCaption, 0);
+        });
+        return null;
+    }
+
+    private object? HandleWindowResize(JsonElement args)
+    {
+        var edge = args.GetProperty("edge").GetString() ?? "";
+        var hitCode = edge switch
+        {
+            "left" => HtLeft,
+            "right" => HtRight,
+            "top" => HtTop,
+            "top-left" => HtTopLeft,
+            "top-right" => HtTopRight,
+            "bottom" => HtBottom,
+            "bottom-left" => HtBottomLeft,
+            "bottom-right" => HtBottomRight,
+            _ => 0,
+        };
+        if (hitCode == 0) return null;
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (WindowState == WindowState.Maximized) return;
+            if ((GetAsyncKeyState(VkLButton) & 0x8000) == 0) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == 0) return;
+
+            nint lParam = 0;
+            if (GetCursorPos(out var pt))
+            {
+                lParam = unchecked((nint)(((uint)(ushort)pt.Y << 16) | (ushort)pt.X));
+            }
+            ReleaseCapture();
+            SendMessage(hwnd, WmNcLButtonDown, hitCode, lParam);
         });
         return null;
     }

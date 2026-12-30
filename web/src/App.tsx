@@ -13,7 +13,18 @@ import { SearchBar } from './components/SearchBar'
 import { SettingsPopover } from './components/SettingsPopover'
 import { CommandPalette } from './components/CommandPalette'
 import { Lightbox, type LightboxContent } from './components/Lightbox'
-import type { RecentFile, ThemeId, UpdateCheckResult } from './types'
+import type { RecentFile, ResizeEdge, ThemeId, UpdateCheckResult } from './types'
+
+const RESIZE_HANDLES: Array<{ edge: ResizeEdge; className: string }> = [
+  { edge: 'top', className: 'top-0 left-[8px] right-[8px] h-[4px] cursor-ns-resize' },
+  { edge: 'bottom', className: 'bottom-0 left-[8px] right-[8px] h-[4px] cursor-ns-resize' },
+  { edge: 'left', className: 'left-0 top-[8px] bottom-[8px] w-[4px] cursor-ew-resize' },
+  { edge: 'right', className: 'right-0 top-[8px] bottom-[8px] w-[3px] cursor-ew-resize' },
+  { edge: 'top-left', className: 'top-0 left-0 h-[8px] w-[8px] cursor-nwse-resize' },
+  { edge: 'top-right', className: 'top-0 right-0 h-[8px] w-[8px] cursor-nesw-resize' },
+  { edge: 'bottom-left', className: 'bottom-0 left-0 h-[8px] w-[8px] cursor-nesw-resize' },
+  { edge: 'bottom-right', className: 'bottom-0 right-0 h-[8px] w-[8px] cursor-nwse-resize' },
+]
 
 function isSupportedMarkdownFile(name: string): boolean {
   return /\.(md|markdown|mdown|mkd|txt)$/i.test(name)
@@ -66,6 +77,7 @@ export default function App() {
   const [dragOver, setDragOver] = useState(false)
   const [lightbox, setLightbox] = useState<LightboxContent | null>(null)
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null)
+  const [isMaximized, setIsMaximized] = useState(false)
 
   // Support lightweight URL preview params in browser screenshot mode
   useEffect(() => {
@@ -132,10 +144,14 @@ export default function App() {
         openDocument({ path: f.path, name: f.name, content: f.content })
       }
     })
+    const offWindowState = desktopBridge.onWindowStateChanged(({ isMaximized: nextMax }) => {
+      setIsMaximized(Boolean(nextMax))
+    })
     return () => {
       offChange()
       offFolder()
       offOpen()
+      offWindowState()
     }
   }, [applyExternalChange, openDocument, setFolderScan])
 
@@ -751,6 +767,23 @@ export default function App() {
       )}
 
       <Lightbox content={lightbox} onClose={() => setLightbox(null)} />
+
+      {desktopBridge &&
+        !isMaximized &&
+        RESIZE_HANDLES.map(({ edge, className }) => (
+          <div
+            key={edge}
+            data-no-drag
+            data-no-print
+            onMouseDown={(e) => {
+              if (e.button !== 0) return
+              e.preventDefault()
+              e.stopPropagation()
+              void desktopBridge?.windowResize(edge)
+            }}
+            className={`fixed z-[60] ${className}`}
+          />
+        ))}
     </div>
   )
 }

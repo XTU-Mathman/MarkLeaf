@@ -96,6 +96,15 @@ export interface FolderSearchResult {
 }
 
 export type SnapPreset = 'left' | 'right' | 'center' | 'maximize'
+export type ResizeEdge =
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
 
 export interface UpdateCheckResult {
   hasUpdate: boolean
@@ -133,6 +142,7 @@ export interface DesktopBridge {
   resolveLocalAsset: (docPath: string, relativeSrc: string) => Promise<string | null>
   windowAction: (action: 'minimize' | 'maximize' | 'close') => Promise<void>
   windowDrag: () => Promise<void>
+  windowResize: (edge: ResizeEdge) => Promise<void>
   snapWindow: (preset: SnapPreset) => Promise<void>
   setTitleBarTheme: (isDark: boolean, bgHex: string) => Promise<void>
   watchFile: (path: string) => Promise<void>
@@ -140,4 +150,5 @@ export interface DesktopBridge {
   onFileChanged: (cb: (payload: { path: string; content: string }) => void) => () => void
   onFolderChanged: (cb: (scan: FolderScanResult) => void) => () => void
   onOpenFiles: (cb: (files: Array<{ path: string; name: string; content: string }>) => void) => () => void
+  onWindowStateChanged: (cb: (payload: { isMaximized: boolean }) => void) => () => void
 }

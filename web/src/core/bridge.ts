@@ -2,6 +2,7 @@ import type {
   DesktopBridge,
   FolderScanResult,
   FolderSearchResult,
+  ResizeEdge,
   SnapPreset,
   UpdateCheckResult,
   WindowsIntegrationStatus,
@@ -124,6 +125,7 @@ function createWebView2Bridge(): DesktopBridge | null {
       invoke<string | null>('resolveLocalAsset', { docPath, relativeSrc }),
     windowAction: (action) => invoke<void>('windowAction', { action }),
     windowDrag: () => invoke<void>('windowDrag'),
+    windowResize: (edge: ResizeEdge) => invoke<void>('windowResize', { edge }),
     snapWindow: (preset: SnapPreset) => invoke<void>('snapWindow', { preset }),
     setTitleBarTheme: (isDark, bgHex) => invoke<void>('setTitleBarTheme', { isDark, bgHex }),
     watchFile: (path) => invoke<void>('watchFile', { path }),
@@ -136,6 +138,8 @@ function createWebView2Bridge(): DesktopBridge | null {
       on('openFiles', (payload) =>
         cb(payload as Array<{ path: string; name: string; content: string }>),
       ),
+    onWindowStateChanged: (cb) =>
+      on('windowStateChanged', (payload) => cb(payload as { isMaximized: boolean })),
   }
 }
 
